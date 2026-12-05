@@ -105,7 +105,7 @@ project "ToyRaygun"
         }
 
     filter "action:vs*"
-        buildoptions { "/Zc:__cplusplus" }
+        buildoptions { "/Zc:__cplusplus", "/Zc:preprocessor" }
 
     filter "system:windows"
         exceptionhandling "On"

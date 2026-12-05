@@ -263,20 +263,20 @@ class ShaderTable : public GpuUploadBuffer
         // Pretty-print the shader records.
         void DebugPrint(std::unordered_map<void*, std::string> shaderIdToStringMap)
         {
-            std::stringstream str;
-            str << "|--------------------------------------------------------------------\n";
-            str << "|Shader table - " << m_name.c_str() << L": " << m_shaderRecordSize << L" | "
+            std::wostringstream str;
+            str << L"|--------------------------------------------------------------------\n";
+            str << L"|Shader table - " << m_name << L": " << m_shaderRecordSize << L" | "
                  << m_shaderRecords.size() * m_shaderRecordSize << L" bytes\n";
 
             for (UINT i = 0; i < m_shaderRecords.size(); i++)
             {
-                str << "| [" << i << L"]: ";
-                str << shaderIdToStringMap[m_shaderRecords[i].shaderIdentifier.ptr] << L", ";
+                str << L"| [" << i << L"]: ";
+                str << shaderIdToStringMap[m_shaderRecords[i].shaderIdentifier.ptr].c_str() << L", ";
                 str << m_shaderRecords[i].shaderIdentifier.size << L" + " << m_shaderRecords[i].localRootArguments.size << L" bytes \n";
             }
-            str << "|--------------------------------------------------------------------\n";
-            str << "\n";
-            OutputDebugString(str.str().c_str());
+            str << L"|--------------------------------------------------------------------\n";
+            str << L"\n";
+            OutputDebugStringW(str.str().c_str());
         }
 };
 

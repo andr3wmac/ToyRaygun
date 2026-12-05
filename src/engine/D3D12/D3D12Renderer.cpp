@@ -380,7 +380,8 @@ void D3D12Renderer::BuildAccelerationStructures()
     auto BuildAccelerationStructure = [&](auto* raytracingCommandList)
     {
         raytracingCommandList->BuildRaytracingAccelerationStructure(&bottomLevelBuildDesc, 0, nullptr);
-        commandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::UAV(m_bottomLevelAccelerationStructure.Get()));
+        const auto bottomLevelBarrier = CD3DX12_RESOURCE_BARRIER::UAV(m_bottomLevelAccelerationStructure.Get());
+        commandList->ResourceBarrier(1, &bottomLevelBarrier);
         raytracingCommandList->BuildRaytracingAccelerationStructure(&topLevelBuildDesc, 0, nullptr);
     };
 
@@ -730,10 +731,12 @@ void D3D12Renderer::createRandomTexture()
     {
         const UINT subresourceCount = uavDesc.DepthOrArraySize * uavDesc.MipLevels;
         UINT64 uploadBufferSize = GetRequiredIntermediateSize(m_randomTexture.resource.Get(), 0, subresourceCount);
+        const auto uploadHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+        const auto uploadBufferDesc = CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize);
         ThrowIfFailed(device->CreateCommittedResource(
-            &CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD),
+            &uploadHeapProperties,
             D3D12_HEAP_FLAG_NONE,
-            &CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize),
+            &uploadBufferDesc,
             D3D12_RESOURCE_STATE_GENERIC_READ,
             nullptr,
             IID_PPV_ARGS(&m_randomTextureUpload)));
@@ -746,7 +749,9 @@ void D3D12Renderer::createRandomTexture()
         textureData.SlicePitch = randomTex.getBufferSize();
 
         UpdateSubresources(commandList, m_randomTexture.resource.Get(), m_randomTextureUpload.Get(), 0, 0, subresourceCount, &textureData);
-        commandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_randomTexture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+        const auto textureBarrier = CD3DX12_RESOURCE_BARRIER::Transition(
+            m_randomTexture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        commandList->ResourceBarrier(1, &textureBarrier);
     }
 
     D3D12_CPU_DESCRIPTOR_HANDLE uavDescriptorHandle;
@@ -1114,8 +1119,10 @@ void D3D12Renderer::performPostProcessing()
     commandList->SetPipelineState(m_postProcessingStateObject.Get());
     commandList->SetGraphicsRootSignature(m_postProcessingRootSignature.Get());
 
-    commandList->RSSetViewports(1, &m_device->GetScreenViewport());
-    commandList->RSSetScissorRects(1, &m_device->GetScissorRect());
+    const auto viewport = m_device->GetScreenViewport();
+    const auto scissorRect = m_device->GetScissorRect();
+    commandList->RSSetViewports(1, &viewport);
+    commandList->RSSetScissorRects(1, &scissorRect);
 
     commandList->SetDescriptorHeaps(1, m_descriptorHeap.GetAddressOf());
     commandList->SetGraphicsRootDescriptorTable(0, m_accumulateOutput.srvGPUHandle);
