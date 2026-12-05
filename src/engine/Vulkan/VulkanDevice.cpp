@@ -652,7 +652,8 @@ bool VulkanDevice::createRenderTargets()
     for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
     {
         std::string name = "Render target " + std::to_string(i);
-        VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        // Rendered to by post processing, then copied from for frame capture.
+        VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if (!createImage(m_renderTargets[i], m_width, m_height, m_renderTargetFormat, usage, name.c_str()))
         {
             return false;
@@ -694,13 +695,9 @@ bool VulkanDevice::createSwapchain()
         return false;
     }
 
-    // The renderer writes to the swapchain with transfers for now.
-    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if ((capabilities.supportedUsageFlags & usage) != usage)
-    {
-        std::cerr << "Swapchain images don't support color attachment and transfer destination usage." << std::endl;
-        return false;
-    }
+    // Post processing renders into the swapchain images. Color attachment usage is the only one
+    // every platform is guaranteed to support.
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
     // Format: 8 bit UNORM, since the post-processing shader does its own sRGB conversion (same as D3D12).
     uint32_t formatCount = 0;
@@ -1069,7 +1066,8 @@ void VulkanDevice::destroyImage(Image& image)
     image = Image();
 }
 
-bool VulkanDevice::createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags allocationFlags, const char* name)
+bool VulkanDevice::createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags allocationFlags,
+                                const char* name, VkDeviceSize minAlignment)
 {
     VkBufferCreateInfo bufferInfo = {};
     bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -1082,13 +1080,96 @@ bool VulkanDevice::createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsage
     allocationInfo.flags = allocationFlags;
 
     VmaAllocationInfo allocationResult = {};
-    VK_CHECK(vmaCreateBuffer(m_allocator, &bufferInfo, &allocationInfo, &buffer.buffer, &buffer.allocation, &allocationResult));
+    VK_CHECK(vmaCreateBufferWithAlignment(m_allocator, &bufferInfo, &allocationInfo, minAlignment, &buffer.buffer, &buffer.allocation, &allocationResult));
 
     buffer.size = size;
     buffer.mappedData = allocationResult.pMappedData;
 
+    // A buffer's GPU address, used where Vulkan takes pointers instead of descriptors: acceleration
+    // structure build inputs and shader binding tables. Needs the bufferDeviceAddress feature.
+    if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
+    {
+        VkBufferDeviceAddressInfo addressInfo = {};
+        addressInfo.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        addressInfo.buffer = buffer.buffer;
+        buffer.address = vkGetBufferDeviceAddress(m_device, &addressInfo);
+    }
+
     setObjectName(VK_OBJECT_TYPE_BUFFER, (uint64_t)buffer.buffer, name);
     return true;
+}
+
+bool VulkanDevice::createBufferFromData(Buffer& buffer, const void* data, VkDeviceSize size, VkBufferUsageFlags usage, const char* name,
+                                        VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess, VkDeviceSize minAlignment)
+{
+    // GPU local (VMA picks it since there are no host access flags), and a copy destination.
+    if (!createBuffer(buffer, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, name, minAlignment))
+    {
+        return false;
+    }
+
+    Buffer staging;
+    std::string stagingName = std::string(name) + " upload";
+    if (!createBuffer(staging, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, stagingName.c_str()))
+    {
+        return false;
+    }
+
+    memcpy(staging.mappedData, data, (size_t)size);
+    VK_CHECK(vmaFlushAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE));
+
+    VkCommandBuffer cmd = beginImmediate();
+
+    VkBufferCopy region = { 0, 0, size };
+    vkCmdCopyBuffer(cmd, staging.buffer, buffer.buffer, 1, &region);
+
+    // Make the copy visible to however the buffer will be read. This also covers reads in later
+    // submissions: barriers order against everything submitted afterwards on the same queue.
+    bufferBarrier(cmd, buffer.buffer,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        dstStage, dstAccess);
+
+    bool result = endImmediate();
+    destroyBuffer(staging);
+    return result;
+}
+
+bool VulkanDevice::uploadImage(Image& image, const void* data, VkDeviceSize size, VkImageLayout finalLayout,
+                               VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+{
+    Buffer staging;
+    if (!createBuffer(staging, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, "Image upload"))
+    {
+        return false;
+    }
+
+    memcpy(staging.mappedData, data, (size_t)size);
+    VK_CHECK(vmaFlushAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE));
+
+    VkCommandBuffer cmd = beginImmediate();
+
+    imageBarrier(cmd, image.image,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_PIPELINE_STAGE_2_NONE, 0,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+    // The data is tightly packed rows (bufferRowLength 0).
+    VkBufferImageCopy region = {};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent = { image.width, image.height, 1 };
+    vkCmdCopyBufferToImage(cmd, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+    imageBarrier(cmd, image.image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, finalLayout,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        dstStage, dstAccess);
+
+    bool result = endImmediate();
+    destroyBuffer(staging);
+    return result;
 }
 
 void VulkanDevice::destroyBuffer(Buffer& buffer)

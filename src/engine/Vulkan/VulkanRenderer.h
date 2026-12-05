@@ -30,11 +30,6 @@ namespace toyraygun
         // Capture
         virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
 
-        // Bring-up test pattern: a gradient with a white block in the top left corner. Until the
-        // real render passes exist each frame blits this into the render target, which lets the
-        // device, frame loop, layout transitions and capture be verified exactly.
-        static std::vector<uint8_t> generateTestPattern(uint32_t width, uint32_t height);
-
     private:
         VulkanDevice m_device;
 
@@ -76,15 +71,77 @@ namespace toyraygun
                               std::vector<VkDescriptorPoolSize>& poolSizes, const char* name);
         void destroyPassLayout(PassLayout& layout);
         void writeUniformBufferDescriptors(PassLayout& layout, uint32_t binding);
+        void writeImageDescriptors(PassLayout& layout, uint32_t binding, VkDescriptorType type, VkImageView view, VkImageLayout imageLayout);
+        void writeStorageBufferDescriptors(PassLayout& layout, uint32_t binding, VulkanDevice::Buffer& buffer);
+        void writeAccelerationStructureDescriptors(PassLayout& layout, uint32_t binding, VkAccelerationStructureKHR accelerationStructure);
 
-        // Bring-up test pattern, see generateTestPattern().
-        VulkanDevice::Image m_testPattern;
-        bool createTestPattern();
+        // Output textures, both linear HDR (RGBA32F).
+        // Raytracing output: this frame's noisy image. Always in the GENERAL layout (storage image).
+        // Accumulate output: the running average of all frames. GENERAL while the accumulate pass
+        // writes it, SHADER_READ_ONLY_OPTIMAL while post processing samples it, and between frames.
+        VulkanDevice::Image m_raytracingOutput;
+        VulkanDevice::Image m_accumulateOutput;
+        bool createOutputTextures();
+
+        // Random texture: per pixel random seeds (R32_UINT) for the raytracing shaders, generated
+        // with the same rand() calls as D3D12 so both backends get the same seeds.
+        VulkanDevice::Image m_randomTexture;
+        bool createRandomTexture();
+
+        // Scene geometry, in GPU local buffers. Index and vertex buffers are read both by the
+        // acceleration structure build and by the hit shaders, material IDs only by the shaders.
+        VulkanDevice::Buffer m_indexBuffer;
+        VulkanDevice::Buffer m_vertexBuffer;
+        VulkanDevice::Buffer m_materialIDBuffer;
+        uint32_t m_indexCount;
+        uint32_t m_vertexCount;
+        bool buildGeometry(Scene* scene);
+
+        // Acceleration structures: a bottom level (BLAS) holding the scene's triangles and a top
+        // level (TLAS) with a single instance of it. In Vulkan they're objects that live inside a
+        // buffer, which is where their memory comes from.
+        struct AccelerationStructure
+        {
+            VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+            VulkanDevice::Buffer buffer;
+            VkDeviceAddress address = 0; // How instances refer to a BLAS.
+        };
+        AccelerationStructure m_bottomLevelAS;
+        AccelerationStructure m_topLevelAS;
+        bool buildAccelerationStructures();
+        bool createAccelerationStructure(AccelerationStructure& as, VkAccelerationStructureTypeKHR type, VkDeviceSize size, const char* name);
+        void destroyAccelerationStructure(AccelerationStructure& as);
+
+        // Raytracing: the pipeline holds all five shaders, grouped the same way as D3D12's state
+        // object (raygen, two miss shaders, two hit groups). The shader binding table is a GPU
+        // buffer of shader group handles that vkCmdTraceRaysKHR picks shaders from, laid out in
+        // regions like D3D12's three shader tables.
+        VkPipeline m_raytracingPipeline;
+        VulkanDevice::Buffer m_shaderBindingTable;
+        VkStridedDeviceAddressRegionKHR m_raygenRegion;
+        VkStridedDeviceAddressRegionKHR m_missRegion;
+        VkStridedDeviceAddressRegionKHR m_hitRegion;
+        VkStridedDeviceAddressRegionKHR m_callableRegion; // Unused, stays empty.
+        bool createRaytracingPipeline();
+        bool createShaderBindingTable();
+        void performRaytracing(VkCommandBuffer cmd);
+
+        // Accumulate: a compute pass that averages the raytracing output into the accumulate output.
+        VkPipeline m_accumulatePipeline;
+        bool createAccumulatePipeline();
+        void performAccumulate(VkCommandBuffer cmd);
+
+        // Post processing: tonemaps the accumulate output into the render target with a fullscreen triangle.
+        VkPipeline m_postProcessingPipeline;
+        VulkanDevice::Buffer m_fullscreenTriangle;
+        bool createPostProcessingPipeline();
+        void performPostProcessing(VkCommandBuffer cmd, VulkanDevice::Image& target);
 
         // Capture
         VulkanDevice::Buffer m_captureReadback;
         bool m_captureRecorded;
-        bool recordCapture(VkCommandBuffer cmd, VulkanDevice::Image& target);
+        bool recordCapture(VkCommandBuffer cmd, VulkanDevice::Image& target,
+                           VkImageLayout layout, VkPipelineStageFlags2 lastStage, VkAccessFlags2 lastAccess);
     };
 }
 

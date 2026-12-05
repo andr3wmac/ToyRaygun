@@ -70,6 +70,27 @@ namespace toyraygun
         vkCmdPipelineBarrier2(cmd, &dependency);
     }
 
+    // Records a global memory dependency (all resources) using synchronization2. Used for
+    // acceleration structures, which are accessed through their own access types rather than a
+    // specific buffer.
+    inline void memoryBarrier(VkCommandBuffer cmd,
+                              VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+                              VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+    {
+        VkMemoryBarrier2 barrier = {};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        barrier.srcStageMask = srcStage;
+        barrier.srcAccessMask = srcAccess;
+        barrier.dstStageMask = dstStage;
+        barrier.dstAccessMask = dstAccess;
+
+        VkDependencyInfo dependency = {};
+        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(cmd, &dependency);
+    }
+
     // Records a memory dependency on a whole buffer using synchronization2.
     inline void bufferBarrier(VkCommandBuffer cmd, VkBuffer buffer,
                               VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,

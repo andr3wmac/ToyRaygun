@@ -28,9 +28,10 @@ namespace toyraygun
 
         // The stage at which a frame's commands first touch the render target. With a window,
         // the submission waits here for the swapchain image to be acquired, so the renderer's
-        // first barrier on the render target must use this as its source stage.
-        // TODO: becomes COLOR_ATTACHMENT_OUTPUT once post-processing renders into the target.
-        static const VkPipelineStageFlags2 kRenderTargetFirstUseStage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        // first barrier on the render target must use this as its source stage. Post processing
+        // renders into it, so that's colour attachment output. Earlier stages (raytracing,
+        // accumulate) don't wait on the acquire.
+        static const VkPipelineStageFlags2 kRenderTargetFirstUseStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 
         struct Image
         {
@@ -47,7 +48,8 @@ namespace toyraygun
             VkBuffer buffer = VK_NULL_HANDLE;
             VmaAllocation allocation = nullptr;
             VkDeviceSize size = 0;
-            void* mappedData = nullptr; // Only for buffers created with VMA_ALLOCATION_CREATE_MAPPED_BIT.
+            void* mappedData = nullptr;     // Only for buffers created with VMA_ALLOCATION_CREATE_MAPPED_BIT.
+            VkDeviceAddress address = 0;    // GPU address, only for buffers created with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT.
         };
 
         VulkanDevice();
@@ -74,8 +76,19 @@ namespace toyraygun
         // Resource helpers backed by VMA.
         bool createImage(Image& image, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage, const char* name);
         void destroyImage(Image& image);
-        bool createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags allocationFlags, const char* name);
+        // minAlignment: alignment of the buffer's memory (and so its device address) beyond what
+        // Vulkan requires anyway, e.g. for acceleration structure scratch buffers.
+        bool createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags allocationFlags,
+                          const char* name, VkDeviceSize minAlignment = 0);
         void destroyBuffer(Buffer& buffer);
+
+        // Upload helpers for data that's written once and then only read by the GPU. Both copy
+        // through a temporary staging buffer and block until done. The data ends up in GPU local
+        // memory, and the dst stage/access say how it will be read so the copy can be made visible.
+        bool createBufferFromData(Buffer& buffer, const void* data, VkDeviceSize size, VkBufferUsageFlags usage, const char* name,
+                                  VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess, VkDeviceSize minAlignment = 0);
+        bool uploadImage(Image& image, const void* data, VkDeviceSize size, VkImageLayout finalLayout,
+                         VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);
 
         // Names objects for validation messages and GPU debuggers (no-op without validation).
         void setObjectName(VkObjectType type, uint64_t handle, const char* name);
