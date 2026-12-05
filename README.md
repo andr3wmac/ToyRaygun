@@ -47,4 +47,4 @@ ToyRaygun [--backend <name>] [--output <file.png>] [--frames <count>]
 ![Toy Raygun Metal](img/screenshot_metal.png?raw=true "Toy Raygun Metal")
 
 ## D3D12
-![Toy Raygun D3D12](img/screenshot_d3d12.png?raw=true "Toy Raygun D3D12")
+![Toy Raygun D3D12](img/screenshot_windows_d3d12.png?raw=true "Toy Raygun D3D12")
