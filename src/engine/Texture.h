@@ -22,6 +22,9 @@ namespace toyraygun
         
     public:
         static Texture generateRandomTexture(int width, int height, int channels);
+
+        // Writes tightly packed 8-bit pixel data to a PNG file.
+        static bool writePNG(const std::string& path, int width, int height, int channels, const uint8_t* data);
         
         virtual void init(int width, int height, int channels);
         virtual bool loadFile(std::string path);

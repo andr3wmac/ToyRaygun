@@ -11,12 +11,19 @@ using namespace toyraygun;
 #include <bx/math.h>
 #include <iostream>
 #include <string>
+#include <cstdlib>
 
 #include "cornellBox.h"
 
+static const int kDefaultHeadlessFrames = 256;
+
 static void printUsage(const char* exeName)
 {
-    std::cout << "Usage: " << exeName << " [--backend <name>]" << std::endl;
+    std::cout << "Usage: " << exeName << " [--backend <name>] [--output <file.png>] [--frames <count>]" << std::endl;
+    std::cout << "  --backend <name>    Rendering backend to use." << std::endl;
+    std::cout << "  --output <file.png> Render without a window and save the final frame as a PNG." << std::endl;
+    std::cout << "  --frames <count>    Number of frames to accumulate before exiting (default "
+              << kDefaultHeadlessFrames << " with --output, otherwise run until closed)." << std::endl;
     std::cout << "Available backends in this build:";
     for (int i = (int)RenderBackend::None + 1; i < (int)RenderBackend::Count; ++i)
     {
@@ -36,19 +43,22 @@ static void printUsage(const char* exeName)
 int main (int argc, char *args[])
 {
     RenderBackend backend = Engine::getDefaultBackend();
+    std::string outputPath;
+    int frameCount = 0; // 0 runs until the window is closed.
 
     for (int i = 1; i < argc; ++i)
     {
         std::string arg = args[i];
+        bool takesValue = (arg == "--backend" || arg == "--output" || arg == "--frames");
+        if (takesValue && i + 1 >= argc)
+        {
+            std::cout << "Missing value for " << arg << "." << std::endl;
+            printUsage(args[0]);
+            return -1;
+        }
+
         if (arg == "--backend")
         {
-            if (i + 1 >= argc)
-            {
-                std::cout << "Missing value for --backend." << std::endl;
-                printUsage(args[0]);
-                return -1;
-            }
-
             backend = Engine::parseBackendName(args[++i]);
             if (backend == RenderBackend::None)
             {
@@ -56,6 +66,22 @@ int main (int argc, char *args[])
                 printUsage(args[0]);
                 return -1;
             }
+        }
+        else if (arg == "--output")
+        {
+            outputPath = args[++i];
+        }
+        else if (arg == "--frames")
+        {
+            char* end = nullptr;
+            long value = std::strtol(args[++i], &end, 10);
+            if (end == args[i] || *end != '\0' || value <= 0 || value > 1000000)
+            {
+                std::cout << "Invalid frame count: " << args[i] << std::endl;
+                printUsage(args[0]);
+                return -1;
+            }
+            frameCount = (int)value;
         }
         else if (arg == "--help" || arg == "-h")
         {
@@ -73,14 +99,20 @@ int main (int argc, char *args[])
     // Uncomment to load PIX debugging DLL.
     // Engine::initPIXDebugger();
 
+    const bool headless = !outputPath.empty();
+    if (headless && frameCount == 0)
+    {
+        frameCount = kDefaultHeadlessFrames;
+    }
+
     Engine* engine = Engine::instance();
-    if (!engine->init(1024, 768, backend))
+    if (!engine->init(1024, 768, backend, headless))
     {
         printUsage(args[0]);
         return -1;
     }
 
-    std::cout << "Using rendering backend: " << Engine::getBackendName(backend) << std::endl;
+    std::cout << "Using rendering backend: " << Engine::getBackendName(backend) << (headless ? " (headless)" : "") << std::endl;
 
     Shader* rtShader = Engine::createShader();
     if (rtShader->load("Raytracing"))
@@ -149,11 +181,37 @@ int main (int argc, char *args[])
     Scene* scene = createCornellBoxScene();
     renderer->loadScene(scene);
     
-    while (!engine->hasQuit())
+    for (int frame = 0; frameCount == 0 || frame < frameCount; ++frame)
     {
-        engine->pollEvents();
+        if (!headless)
+        {
+            engine->pollEvents();
+            if (engine->hasQuit())
+            {
+                break;
+            }
+        }
+
+        // Capture the last frame when rendering to a file.
+        if (headless && frame == frameCount - 1)
+        {
+            renderer->requestCapture();
+        }
+
         renderer->renderFrame();
     }
-    
+
+    if (headless)
+    {
+        if (!renderer->saveCapturePNG(outputPath))
+        {
+            std::cout << "Failed to capture and write " << outputPath << std::endl;
+            return -1;
+        }
+
+        std::cout << "Wrote " << outputPath << " (" << renderer->getWidth() << "x" << renderer->getHeight()
+                  << ", " << frameCount << " frames)" << std::endl;
+    }
+
     return 0;
 }

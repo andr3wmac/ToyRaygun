@@ -39,6 +39,9 @@ public:
     // Rendering
     virtual void renderFrame();
 
+    // Capture
+    virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
+
 private:
 
     // Index Buffer Type
@@ -124,6 +127,13 @@ private:
 
     void createPostProcessingPipeline();
     void performPostProcessing();
+
+    // Capture
+    ComPtr<ID3D12Resource> m_captureReadback;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_captureFootprint;
+    bool m_captureRecorded;
+
+    void recordCapture();
 
     void createRandomTexture();
     void updateUniforms();

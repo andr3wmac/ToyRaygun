@@ -233,11 +233,6 @@ void D3D12Device::CreateDeviceResources()
 // These resources need to be recreated every time the window size is changed.
 void D3D12Device::CreateWindowSizeDependentResources()
 {
-    if (!m_window)
-    {
-        ThrowIfFailed(E_HANDLE, "Call SetWindow with a valid Win32 window handle.\n");
-    }
-
     // Wait until all previous GPU work is complete.
     WaitForGpu();
 
@@ -253,8 +248,38 @@ void D3D12Device::CreateWindowSizeDependentResources()
     UINT backBufferHeight = std::max((int)(m_outputSize.bottom - m_outputSize.top), 1);
     DXGI_FORMAT backBufferFormat = NoSRGB(m_backBufferFormat);
 
+    if (IsHeadless())
+    {
+        // No window to present to, render into offscreen textures that stand in for the swap chain's back buffers.
+        // They start in the PRESENT (aka COMMON) state just like swap chain buffers, so Prepare/Present work unchanged.
+        CD3DX12_HEAP_PROPERTIES defaultHeapProperties(D3D12_HEAP_TYPE_DEFAULT);
+        D3D12_RESOURCE_DESC renderTargetDesc = CD3DX12_RESOURCE_DESC::Tex2D(
+            backBufferFormat,
+            backBufferWidth,
+            backBufferHeight,
+            1, // Array size
+            1, // Mip levels
+            1, // Sample count
+            0, // Sample quality
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+
+        // Matches the clear color used when drawing to the back buffer.
+        D3D12_CLEAR_VALUE clearValue = {};
+        clearValue.Format = m_backBufferFormat;
+        clearValue.Color[3] = 1.0f;
+
+        for (UINT n = 0; n < m_backBufferCount; n++)
+        {
+            ThrowIfFailed(m_d3dDevice->CreateCommittedResource(&defaultHeapProperties,
+                D3D12_HEAP_FLAG_NONE,
+                &renderTargetDesc,
+                D3D12_RESOURCE_STATE_PRESENT,
+                &clearValue,
+                IID_PPV_ARGS(&m_renderTargets[n])));
+        }
+    }
     // If the swap chain already exists, resize it, otherwise create one.
-    if (m_swapChain)
+    else if (m_swapChain)
     {
         // If the swap chain already exists, resize it.
         HRESULT hr = m_swapChain->ResizeBuffers(
@@ -335,7 +360,10 @@ void D3D12Device::CreateWindowSizeDependentResources()
     // and create render target views for each of them.
     for (UINT n = 0; n < m_backBufferCount; n++)
     {
-        ThrowIfFailed(m_swapChain->GetBuffer(n, IID_PPV_ARGS(&m_renderTargets[n])));
+        if (!IsHeadless())
+        {
+            ThrowIfFailed(m_swapChain->GetBuffer(n, IID_PPV_ARGS(&m_renderTargets[n])));
+        }
 
         wchar_t name[25] = {};
         swprintf_s(name, L"Render target %u", n);
@@ -350,7 +378,7 @@ void D3D12Device::CreateWindowSizeDependentResources()
     }
 
     // Reset the index to the current back buffer.
-    m_backBufferIndex = m_swapChain->GetCurrentBackBufferIndex();
+    m_backBufferIndex = IsHeadless() ? 0 : m_swapChain->GetCurrentBackBufferIndex();
 
     if (m_depthBufferFormat != DXGI_FORMAT_UNKNOWN)
     {
@@ -510,6 +538,13 @@ void D3D12Device::Present(D3D12_RESOURCE_STATES beforeState)
 
     ExecuteCommandList();
 
+    if (IsHeadless())
+    {
+        // Nothing to present, just move on to the next offscreen target.
+        MoveToNextFrame();
+        return;
+    }
+
     HRESULT hr;
     if (m_options & c_AllowTearing)
     {
@@ -580,7 +615,7 @@ void D3D12Device::MoveToNextFrame()
     ThrowIfFailed(m_commandQueue->Signal(m_fence.Get(), currentFenceValue));
 
     // Update the back buffer index.
-    m_backBufferIndex = m_swapChain->GetCurrentBackBufferIndex();
+    m_backBufferIndex = IsHeadless() ? (m_backBufferIndex + 1) % m_backBufferCount : m_swapChain->GetCurrentBackBufferIndex();
 
     // If the next frame is not ready to be rendered yet, wait until it is ready.
     if (m_fence->GetCompletedValue() < m_fenceValues[m_backBufferIndex])

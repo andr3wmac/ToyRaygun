@@ -45,6 +45,7 @@ public:
     void SetAdapterOverride(UINT adapterID) { m_adapterIDoverride = adapterID; }
     void CreateDeviceResources();
     void CreateWindowSizeDependentResources();
+    // Pass a null window to render headless into offscreen targets instead of a swap chain.
     void SetWindow(HWND window, int width, int height);
     bool WindowSizeChanged(int width, int height, bool minimized);
     void HandleDeviceLost();
@@ -74,6 +75,7 @@ public:
     // Device Accessors.
     RECT GetOutputSize() const { return m_outputSize; }
     bool IsWindowVisible() const { return m_isWindowVisible; }
+    bool IsHeadless() const { return m_window == nullptr; }
     bool IsTearingSupported() const { return m_options & c_AllowTearing; }
 
     // Direct3D Accessors.

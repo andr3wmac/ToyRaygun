@@ -51,6 +51,7 @@ namespace toyraygun
         int m_width;
         int m_height;
         bool m_quit;
+        bool m_headless;
         SDL_Window* m_window;
         SDL_Renderer* m_renderer;
 
@@ -66,21 +67,27 @@ namespace toyraygun
         static RenderBackend parseBackendName(const std::string& name);
         static const char* getBackendName(RenderBackend backend);
 
+        // Whether the backend can render offscreen without a window.
+        static bool isHeadlessSupported(RenderBackend backend);
+
         // Factories and paths, these depend on the backend passed to init().
         static Shader* createShader();
         static Renderer* createRenderer();
         static std::string getRuntimeShaderPath();
         static std::string getRuntimeShaderExt();
 
-        virtual bool init(int width, int height, RenderBackend backend);
+        // When headless no window is created and the renderer draws to offscreen targets.
+        virtual bool init(int width, int height, RenderBackend backend, bool headless = false);
         virtual void destroy();
 
         virtual RenderBackend getBackend();
+        virtual bool isHeadless();
         virtual int getWidth();
         virtual int getHeight();
         virtual bool hasQuit();
         virtual void pollEvents();
 
+        // nullptr when headless.
         SDL_Window* getWindow() { return m_window; }
 
         // Only created for backends that present through SDL's renderer (Metal), otherwise nullptr.

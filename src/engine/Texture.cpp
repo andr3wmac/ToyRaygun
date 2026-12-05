@@ -13,6 +13,22 @@ using namespace toyraygun;
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
+// stb_image_write uses sprintf, which MSVC flags as deprecated.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#endif
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
+bool Texture::writePNG(const std::string& path, int width, int height, int channels, const uint8_t* data)
+{
+    return stbi_write_png(path.c_str(), width, height, channels, data, width * channels) != 0;
+}
+
 Texture Texture::generateRandomTexture(int width, int height, int channels)
 {
     Texture randomTexture;

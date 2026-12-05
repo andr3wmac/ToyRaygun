@@ -21,7 +21,9 @@ using namespace DirectX;
 const wchar_t* D3D12Renderer::kPrimaryHitGroupName = L"PrimaryHitGroup";
 const wchar_t* D3D12Renderer::kShadowHitGroupName = L"ShadowHitGroup";
 
-D3D12Renderer::D3D12Renderer()
+D3D12Renderer::D3D12Renderer() :
+    m_captureFootprint{},
+    m_captureRecorded(false)
 {
 
 }
@@ -42,16 +44,23 @@ bool D3D12Renderer::init()
         UINT_MAX
         );
 
-    // Fetch the native window handle from SDL.
-    SDL_SysWMinfo wmInfo;
-    SDL_VERSION(&wmInfo.version);
-    if (!SDL_GetWindowWMInfo(toyraygun::Engine::instance()->getWindow(), &wmInfo) || wmInfo.subsystem != SDL_SYSWM_WINDOWS)
+    // Fetch the native window handle from SDL. When headless there's no window and
+    // the device renders into offscreen targets instead of a swap chain.
+    HWND window = nullptr;
+    if (!toyraygun::Engine::instance()->isHeadless())
     {
-        OutputDebugString("ERROR: Failed to get the native Win32 window handle from SDL.\n");
-        return false;
+        SDL_SysWMinfo wmInfo;
+        SDL_VERSION(&wmInfo.version);
+        if (!SDL_GetWindowWMInfo(toyraygun::Engine::instance()->getWindow(), &wmInfo) || wmInfo.subsystem != SDL_SYSWM_WINDOWS)
+        {
+            OutputDebugString("ERROR: Failed to get the native Win32 window handle from SDL.\n");
+            return false;
+        }
+
+        window = wmInfo.info.win.window;
     }
 
-    m_device->SetWindow(wmInfo.info.win.window, m_width, m_height);
+    m_device->SetWindow(window, m_width, m_height);
     m_device->InitializeDXGIAdapter();
 
     if (!m_device->IsRaytracingSupported())
@@ -554,7 +563,92 @@ void D3D12Renderer::renderFrame()
     performAccumulate();
     performPostProcessing();
 
+    if (m_captureRequested)
+    {
+        recordCapture();
+        m_captureRequested = false;
+    }
+
     m_device->Present(D3D12_RESOURCE_STATE_PRESENT);
+}
+
+// Copy the current back buffer into a CPU readable buffer. Called after post processing
+// has transitioned the back buffer to the PRESENT state.
+void D3D12Renderer::recordCapture()
+{
+    auto device = m_device->GetD3DDevice();
+    auto commandList = m_device->GetCommandList();
+    auto renderTarget = m_device->GetRenderTarget();
+
+    D3D12_RESOURCE_DESC renderTargetDesc = renderTarget->GetDesc();
+    if (renderTargetDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+    {
+        OutputDebugString("ERROR: Frame capture only supports R8G8B8A8_UNORM back buffers.\n");
+        return;
+    }
+
+    // Texture rows are padded to D3D12_TEXTURE_DATA_PITCH_ALIGNMENT in buffers, the footprint describes the layout.
+    UINT64 readbackSize = 0;
+    device->GetCopyableFootprints(&renderTargetDesc, 0, 1, 0, &m_captureFootprint, nullptr, nullptr, &readbackSize);
+
+    // The output size is fixed, so the readback buffer is created once and reused.
+    if (!m_captureReadback)
+    {
+        CD3DX12_HEAP_PROPERTIES readbackHeapProperties(D3D12_HEAP_TYPE_READBACK);
+        CD3DX12_RESOURCE_DESC readbackDesc = CD3DX12_RESOURCE_DESC::Buffer(readbackSize);
+        ThrowIfFailed(device->CreateCommittedResource(
+            &readbackHeapProperties,
+            D3D12_HEAP_FLAG_NONE,
+            &readbackDesc,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,
+            IID_PPV_ARGS(&m_captureReadback)));
+        NAME_D3D12_OBJECT(m_captureReadback);
+    }
+    ThrowIfFalse(m_captureReadback->GetDesc().Width >= readbackSize, "Capture readback buffer is too small.\n");
+
+    D3D12_RESOURCE_BARRIER toCopySource = CD3DX12_RESOURCE_BARRIER::Transition(renderTarget, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commandList->ResourceBarrier(1, &toCopySource);
+
+    CD3DX12_TEXTURE_COPY_LOCATION copyDest(m_captureReadback.Get(), m_captureFootprint);
+    CD3DX12_TEXTURE_COPY_LOCATION copySource(renderTarget, 0);
+    commandList->CopyTextureRegion(&copyDest, 0, 0, 0, &copySource, nullptr);
+
+    D3D12_RESOURCE_BARRIER toPresent = CD3DX12_RESOURCE_BARRIER::Transition(renderTarget, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
+    commandList->ResourceBarrier(1, &toPresent);
+
+    m_captureRecorded = true;
+}
+
+bool D3D12Renderer::readCapture(std::vector<uint8_t>& rgbaOut)
+{
+    if (!m_captureRecorded)
+    {
+        return false;
+    }
+
+    // Wait for the frame containing the copy to finish on the GPU.
+    m_device->WaitForGpu();
+
+    const D3D12_SUBRESOURCE_FOOTPRINT& footprint = m_captureFootprint.Footprint;
+    const size_t rowBytes = (size_t)footprint.Width * 4;
+    rgbaOut.resize(rowBytes * footprint.Height);
+
+    D3D12_RANGE readRange = { (SIZE_T)m_captureFootprint.Offset, (SIZE_T)(m_captureFootprint.Offset + (UINT64)footprint.RowPitch * footprint.Height) };
+    uint8_t* mappedData = nullptr;
+    ThrowIfFailed(m_captureReadback->Map(0, &readRange, reinterpret_cast<void**>(&mappedData)));
+
+    // Strip the row padding.
+    for (UINT y = 0; y < footprint.Height; ++y)
+    {
+        memcpy(&rgbaOut[y * rowBytes], mappedData + m_captureFootprint.Offset + (size_t)y * footprint.RowPitch, rowBytes);
+    }
+
+    D3D12_RANGE writeRange = { 0, 0 }; // Nothing was written by the CPU.
+    m_captureReadback->Unmap(0, &writeRange);
+
+    m_captureRecorded = false;
+    return true;
 }
 
 void D3D12Renderer::destroy()

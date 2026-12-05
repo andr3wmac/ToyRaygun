@@ -24,6 +24,9 @@ namespace toyraygun
         int m_frameIndex;
         std::vector<Shader*> m_shaders;
 
+        // Set by requestCapture(), backends copy the final image of the next frame for CPU readback and clear it.
+        bool m_captureRequested;
+
         // Viewport dimensions.
         int m_width;
         int m_height;
@@ -54,6 +57,17 @@ namespace toyraygun
 
         virtual void addShader(Shader* shader);
         virtual Shader* getShader(std::string path);
+
+        // Frame capture. Call requestCapture() before renderFrame() and the final (post-processed)
+        // image of that frame is copied back for the CPU. readCapture() blocks until the GPU has
+        // finished and returns it as tightly packed 8-bit RGBA, width * height * 4 bytes.
+        void requestCapture();
+        virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
+        bool saveCapturePNG(const std::string& path);
+
+        int getWidth() { return m_width; }
+        int getHeight() { return m_height; }
+        int getFrameIndex() { return m_frameIndex; }
     };
 }
 

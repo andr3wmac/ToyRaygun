@@ -21,6 +21,18 @@ A fun project to explore the differences between DirectX 12, Metal, and Vulkan r
 - Linux
 - OBJ and Texture support
 
+# Usage
+
+Run from the `runtime` folder:
+
+```
+ToyRaygun [--backend <name>] [--output <file.png>] [--frames <count>]
+```
+
+- `--backend <name>`: rendering backend to use (`d3d12`, `metal`, `vulkan`), defaults to the platform's native API.
+- `--output <file.png>`: render headless (no window) and save the final frame as a PNG (currently D3D12 only). Repeat runs on the same machine, driver and build have been bit-identical in practice, but this isn't guaranteed by the APIs; compare across backends, GPUs or drivers with a tolerance.
+- `--frames <count>`: number of frames to accumulate before exiting. Defaults to 256 with `--output`, otherwise runs until the window is closed.
+
 # Dependencies
 
 - [bx](https://github.com/bkaradzic/bx) as base library for math, etc.

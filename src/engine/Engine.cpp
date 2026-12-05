@@ -29,6 +29,7 @@ Engine::Engine() :
     m_width(0),
     m_height(0),
     m_quit(false),
+    m_headless(false),
     m_window(nullptr),
     m_renderer(nullptr)
 {
@@ -105,6 +106,19 @@ const char* Engine::getBackendName(RenderBackend backend)
     }
 }
 
+bool Engine::isHeadlessSupported(RenderBackend backend)
+{
+    switch (backend)
+    {
+        case RenderBackend::D3D12:
+            return true;
+
+        // Metal currently gets its device and drawable through the SDL window's CAMetalLayer.
+        default:
+            return false;
+    }
+}
+
 Shader* Engine::createShader()
 {
     switch (instance()->m_backend)
@@ -172,7 +186,7 @@ std::string Engine::getRuntimeShaderExt()
     }
 }
 
-bool Engine::init(int width, int height, RenderBackend backend)
+bool Engine::init(int width, int height, RenderBackend backend, bool headless)
 {
     if (!isBackendAvailable(backend))
     {
@@ -180,10 +194,23 @@ bool Engine::init(int width, int height, RenderBackend backend)
         return false;
     }
 
+    if (headless && !isHeadlessSupported(backend))
+    {
+        std::cout << "Rendering backend '" << getBackendName(backend) << "' does not support headless rendering." << std::endl;
+        return false;
+    }
+
     m_backend = backend;
+    m_headless = headless;
     m_quit = false;
     m_width = width;
     m_height = height;
+
+    // No window or SDL video needed, the renderer draws to offscreen targets.
+    if (m_headless)
+    {
+        return true;
+    }
 
     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
     {
@@ -240,6 +267,11 @@ void Engine::destroy()
 RenderBackend Engine::getBackend()
 {
     return m_backend;
+}
+
+bool Engine::isHeadless()
+{
+    return m_headless;
 }
 
 int Engine::getWidth()
