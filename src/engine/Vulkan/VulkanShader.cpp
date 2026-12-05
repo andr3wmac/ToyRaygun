@@ -24,6 +24,12 @@ std::vector<std::wstring> VulkanShader::getCompileArguments()
         // Uniforms.h and the vertex format. Without this a struct of three float3s has a
         // 48 byte stride in SPIR-V instead of 36. Requires the scalarBlockLayout device feature.
         L"-fvk-use-dx-layout",
+
+        // Only allow the SPIR-V extensions we actually need. Without this, any shader that declares
+        // a RaytracingAccelerationStructure also gets the RayQueryKHR capability (even when it only
+        // calls TraceRay), which the spec only allows if the device enables VK_KHR_ray_query.
+        // Add to this list if a shader needs another extension, DXC will report which one.
+        L"-fspv-extension=SPV_KHR_ray_tracing",
     };
 }
 

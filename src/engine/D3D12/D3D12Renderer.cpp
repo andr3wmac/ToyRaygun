@@ -79,22 +79,7 @@ bool D3D12Renderer::init()
 void D3D12Renderer::updateUniforms()
 {
     auto bufferIndex = m_device->GetCurrentBackBufferIndex();
-
-    m_sceneCB[bufferIndex].frameIndex = m_frameIndex;
-    m_sceneCB[bufferIndex].width = m_width;
-    m_sceneCB[bufferIndex].height = m_height;
-
-    m_sceneCB[bufferIndex].camera.position.set(m_eye);
-
-    float invViewProjMtx[16];
-    bx::mtxInverse(invViewProjMtx, m_viewProjMtx);
-    m_sceneCB[bufferIndex].camera.invViewProjMtx.set(invViewProjMtx);
-
-    m_sceneCB[bufferIndex].light.position.set(bx::Vec3(0.0f, 1.98f, 0.0f));
-    m_sceneCB[bufferIndex].light.forward.set(bx::Vec3(0.0f, -1.0f, 0.0f));
-    m_sceneCB[bufferIndex].light.right.set(bx::Vec3(0.25f, 0.0f, 0.0f));
-    m_sceneCB[bufferIndex].light.up.set(bx::Vec3(0.0f, 0.0f, 0.25f));
-    m_sceneCB[bufferIndex].light.color.set(bx::Vec3(1.0f, 1.0f, 1.0f));
+    fillUniforms(m_sceneCB[bufferIndex]);
 }
 
 // Initialize scene rendering parameters.

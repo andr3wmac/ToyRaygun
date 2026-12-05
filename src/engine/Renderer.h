@@ -40,6 +40,10 @@ namespace toyraygun
         float m_projMtx[16];
         float m_viewProjMtx[16];
 
+        // Fills in the shader uniforms for the current frame (camera, light, frame index), the same
+        // for every backend. Backends copy the result into their own GPU buffers.
+        void fillUniforms(Uniforms& uniforms);
+
     public:
         Renderer();
 

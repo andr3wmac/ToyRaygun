@@ -61,6 +61,25 @@ void Renderer::renderFrame()
     m_frameIndex++;
 }
 
+void Renderer::fillUniforms(Uniforms& uniforms)
+{
+    uniforms.frameIndex = m_frameIndex;
+    uniforms.width = m_width;
+    uniforms.height = m_height;
+
+    uniforms.camera.position.set(m_eye);
+
+    float invViewProjMtx[16];
+    bx::mtxInverse(invViewProjMtx, m_viewProjMtx);
+    uniforms.camera.invViewProjMtx.set(invViewProjMtx);
+
+    uniforms.light.position.set(bx::Vec3(0.0f, 1.98f, 0.0f));
+    uniforms.light.forward.set(bx::Vec3(0.0f, -1.0f, 0.0f));
+    uniforms.light.right.set(bx::Vec3(0.25f, 0.0f, 0.0f));
+    uniforms.light.up.set(bx::Vec3(0.0f, 0.0f, 0.25f));
+    uniforms.light.color.set(bx::Vec3(1.0f, 1.0f, 1.0f));
+}
+
 void Renderer::requestCapture()
 {
     m_captureRequested = true;
