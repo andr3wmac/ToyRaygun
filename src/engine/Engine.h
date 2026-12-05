@@ -11,13 +11,21 @@
 #include <SDL.h>
 #undef main
 
-#if defined(_MSC_VER)
-#    if defined(_WIN32)
-#        define PLATFORM_WINDOWS 1
-#        if defined(_WIN64)
-#           define PLATFORM_WINDOWS_64 1
-#        endif
+#if defined(_WIN32)
+#    define PLATFORM_WINDOWS 1
+#    if defined(_WIN64)
+#       define PLATFORM_WINDOWS_64 1
 #    endif
+#elif defined(__APPLE__)
+#    define PLATFORM_OSX 1
+#elif defined(__linux__)
+#    define PLATFORM_LINUX 1
+#endif
+ 
+// Which rendering backends are compiled into this build is decided by the build system (see premake5.lua), not by the platform.
+// A single build can contain several backends and the one used is selected at runtime.
+#if !defined(TOYRAYGUN_BACKEND_D3D12) && !defined(TOYRAYGUN_BACKEND_METAL) && !defined(TOYRAYGUN_BACKEND_VULKAN)
+#    error "No rendering backend enabled. Define TOYRAYGUN_BACKEND_D3D12, TOYRAYGUN_BACKEND_METAL and/or TOYRAYGUN_BACKEND_VULKAN."
 #endif
 
 namespace toyraygun
@@ -25,34 +33,57 @@ namespace toyraygun
     class Shader;
     class Renderer;
 
+    enum class RenderBackend
+    {
+        None = 0,
+        D3D12,
+        Metal,
+        Vulkan,
+        Count
+    };
+
     class Engine
     {
     protected:
         static Engine* m_instance;
-        
+
+        RenderBackend m_backend;
         int m_width;
         int m_height;
         bool m_quit;
         SDL_Window* m_window;
         SDL_Renderer* m_renderer;
-        
+
+        Engine();
+
     public:
         static Engine* instance();
         static void initPIXDebugger();
-        
+
+        // Backend selection.
+        static bool isBackendAvailable(RenderBackend backend);
+        static RenderBackend getDefaultBackend();
+        static RenderBackend parseBackendName(const std::string& name);
+        static const char* getBackendName(RenderBackend backend);
+
+        // Factories and paths, these depend on the backend passed to init().
         static Shader* createShader();
         static Renderer* createRenderer();
         static std::string getRuntimeShaderPath();
         static std::string getRuntimeShaderExt();
 
-        virtual void init(int width, int height);
+        virtual bool init(int width, int height, RenderBackend backend);
         virtual void destroy();
 
+        virtual RenderBackend getBackend();
         virtual int getWidth();
         virtual int getHeight();
         virtual bool hasQuit();
         virtual void pollEvents();
 
+        SDL_Window* getWindow() { return m_window; }
+
+        // Only created for backends that present through SDL's renderer (Metal), otherwise nullptr.
         SDL_Renderer* getRenderer() { return m_renderer; }
     };
 }

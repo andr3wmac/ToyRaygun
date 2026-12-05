@@ -42,7 +42,7 @@ public:
 private:
 
     // Index Buffer Type
-    typedef UINT16 Index;
+    typedef UINT32 Index;
 
     // Vertex Buffer Type
     struct Vertex

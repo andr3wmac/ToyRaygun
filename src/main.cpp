@@ -10,17 +10,78 @@ using namespace toyraygun;
 
 #include <bx/math.h>
 #include <iostream>
+#include <string>
 
 #include "cornellBox.h"
 
+static void printUsage(const char* exeName)
+{
+    std::cout << "Usage: " << exeName << " [--backend <name>]" << std::endl;
+    std::cout << "Available backends in this build:";
+    for (int i = (int)RenderBackend::None + 1; i < (int)RenderBackend::Count; ++i)
+    {
+        RenderBackend backend = (RenderBackend)i;
+        if (Engine::isBackendAvailable(backend))
+        {
+            std::cout << " " << Engine::getBackendName(backend);
+            if (backend == Engine::getDefaultBackend())
+            {
+                std::cout << " (default)";
+            }
+        }
+    }
+    std::cout << std::endl;
+}
+
 int main (int argc, char *args[])
 {
+    RenderBackend backend = Engine::getDefaultBackend();
+
+    for (int i = 1; i < argc; ++i)
+    {
+        std::string arg = args[i];
+        if (arg == "--backend")
+        {
+            if (i + 1 >= argc)
+            {
+                std::cout << "Missing value for --backend." << std::endl;
+                printUsage(args[0]);
+                return -1;
+            }
+
+            backend = Engine::parseBackendName(args[++i]);
+            if (backend == RenderBackend::None)
+            {
+                std::cout << "Unknown backend: " << args[i] << std::endl;
+                printUsage(args[0]);
+                return -1;
+            }
+        }
+        else if (arg == "--help" || arg == "-h")
+        {
+            printUsage(args[0]);
+            return 0;
+        }
+        else
+        {
+            std::cout << "Unknown argument: " << arg << std::endl;
+            printUsage(args[0]);
+            return -1;
+        }
+    }
+
     // Uncomment to load PIX debugging DLL.
     // Engine::initPIXDebugger();
 
     Engine* engine = Engine::instance();
-    engine->init(1024, 768);
-    
+    if (!engine->init(1024, 768, backend))
+    {
+        printUsage(args[0]);
+        return -1;
+    }
+
+    std::cout << "Using rendering backend: " << Engine::getBackendName(backend) << std::endl;
+
     Shader* rtShader = Engine::createShader();
     if (rtShader->load("Raytracing"))
     {

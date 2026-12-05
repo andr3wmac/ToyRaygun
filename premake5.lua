@@ -73,6 +73,14 @@ project "ToyRaygun"
             "BX_CONFIG_DEBUG=0",
         }
 
+    -- Rendering backends compiled into the build. More than one can be enabled per
+    -- platform, the backend used is selected at runtime with --backend <name>.
+    filter "system:windows"
+        defines { "TOYRAYGUN_BACKEND_D3D12" }
+
+    filter "system:macosx"
+        defines { "TOYRAYGUN_BACKEND_METAL" }
+
     filter "system:windows"
         exceptionhandling "On"
         staticruntime "On"

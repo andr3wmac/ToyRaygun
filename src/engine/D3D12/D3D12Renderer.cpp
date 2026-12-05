@@ -14,6 +14,7 @@
 
 #include <bx/math.h>
 #include <intsafe.h>
+#include <SDL_syswm.h>
 
 using namespace DirectX;
 
@@ -41,7 +42,16 @@ bool D3D12Renderer::init()
         UINT_MAX
         );
 
-    m_device->SetWindow(GetActiveWindow(), m_width, m_height);
+    // Fetch the native window handle from SDL.
+    SDL_SysWMinfo wmInfo;
+    SDL_VERSION(&wmInfo.version);
+    if (!SDL_GetWindowWMInfo(toyraygun::Engine::instance()->getWindow(), &wmInfo) || wmInfo.subsystem != SDL_SYSWM_WINDOWS)
+    {
+        OutputDebugString("ERROR: Failed to get the native Win32 window handle from SDL.\n");
+        return false;
+    }
+
+    m_device->SetWindow(wmInfo.info.win.window, m_width, m_height);
     m_device->InitializeDXGIAdapter();
 
     if (!m_device->IsRaytracingSupported())
@@ -251,13 +261,9 @@ void D3D12Renderer::BuildGeometry(toyraygun::Scene* scene)
 {
     auto device = m_device->GetD3DDevice();
 
-    std::vector<Index> indices;
-    for (const uint32_t sceneIndex : scene->m_indexBuffer)
-    {
-        Index index;
-        ThrowIfFailed(UIntToUInt16(sceneIndex, &index), "Scene index exceeds the 16-bit Direct3D index format.\n");
-        indices.push_back(index);
-    }
+    // Scene indices are already 32-bit and are uploaded as-is.
+    static_assert(sizeof(Index) == sizeof(uint32_t), "Index type must match the scene's 32-bit indices.");
+    std::vector<Index> indices = scene->m_indexBuffer;
 
     std::vector<Vertex> vertices;
     for (size_t i = 0; i < scene->m_vertexBuffer.size(); ++i)
@@ -279,7 +285,8 @@ void D3D12Renderer::BuildGeometry(toyraygun::Scene* scene)
     AllocateUploadBuffer(device, vertices.data(), sizeof(Vertex) * vertices.size(), &m_vertexBuffer.resource);
     AllocateUploadBuffer(device, materialIDs.data(), sizeof(uint32_t) * materialIDs.size(), &m_materialIDBuffer.resource);
 
-    CreateBufferSRV(&m_indexBuffer, indices.size() / sizeof(Index), 0);
+    // Raw (ByteAddressBuffer) views count elements in 32-bit words.
+    CreateBufferSRV(&m_indexBuffer, (sizeof(Index) * indices.size()) / sizeof(uint32_t), 0);
     CreateBufferSRV(&m_vertexBuffer, vertices.size(), sizeof(Vertex));
     CreateBufferSRV(&m_materialIDBuffer, materialIDs.size(), sizeof(uint32_t));
 }
@@ -299,7 +306,7 @@ void D3D12Renderer::BuildAccelerationStructures()
     geometryDesc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
     geometryDesc.Triangles.IndexBuffer = m_indexBuffer.resource->GetGPUVirtualAddress();
     ThrowIfFailed(UInt64ToUInt(m_indexBuffer.resource->GetDesc().Width / sizeof(Index), &geometryDesc.Triangles.IndexCount));
-    geometryDesc.Triangles.IndexFormat = DXGI_FORMAT_R16_UINT;
+    geometryDesc.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
     geometryDesc.Triangles.Transform3x4 = 0;
     geometryDesc.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
     ThrowIfFailed(UInt64ToUInt(m_vertexBuffer.resource->GetDesc().Width / sizeof(Vertex), &geometryDesc.Triangles.VertexCount));

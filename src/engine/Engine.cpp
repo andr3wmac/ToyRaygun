@@ -6,17 +6,34 @@
 #include "Engine.h"
 using namespace toyraygun;
 
-#ifdef PLATFORM_WINDOWS
+#include <iostream>
+
+#ifdef TOYRAYGUN_BACKEND_D3D12
 #include "engine/D3D12/D3D12Shader.h"
 #include "engine/D3D12/D3D12Renderer.h"
+#endif
 
-#include <shlobj.h>
-#else
+#ifdef TOYRAYGUN_BACKEND_METAL
 #include "engine/Metal/MetalShader.h"
 #include "engine/Metal/MetalRenderer.h"
 #endif
 
+#ifdef PLATFORM_WINDOWS
+#include <shlobj.h>
+#endif
+
 Engine* Engine::m_instance = nullptr;
+
+Engine::Engine() :
+    m_backend(RenderBackend::None),
+    m_width(0),
+    m_height(0),
+    m_quit(false),
+    m_window(nullptr),
+    m_renderer(nullptr)
+{
+
+}
 
 Engine* Engine::instance()
 {
@@ -24,70 +41,205 @@ Engine* Engine::instance()
     {
         m_instance = new Engine();
     }
-    
+
     return m_instance;
+}
+
+bool Engine::isBackendAvailable(RenderBackend backend)
+{
+    switch (backend)
+    {
+#ifdef TOYRAYGUN_BACKEND_D3D12
+        case RenderBackend::D3D12:
+            return true;
+#endif
+#ifdef TOYRAYGUN_BACKEND_METAL
+        case RenderBackend::Metal:
+            return true;
+#endif
+#ifdef TOYRAYGUN_BACKEND_VULKAN
+        case RenderBackend::Vulkan:
+            return true;
+#endif
+        default:
+            return false;
+    }
+}
+
+RenderBackend Engine::getDefaultBackend()
+{
+    // Prefer the platform's native API when it's compiled in.
+#if defined(TOYRAYGUN_BACKEND_D3D12)
+    return RenderBackend::D3D12;
+#elif defined(TOYRAYGUN_BACKEND_METAL)
+    return RenderBackend::Metal;
+#elif defined(TOYRAYGUN_BACKEND_VULKAN)
+    return RenderBackend::Vulkan;
+#else
+    return RenderBackend::None;
+#endif
+}
+
+RenderBackend Engine::parseBackendName(const std::string& name)
+{
+    for (int i = (int)RenderBackend::None + 1; i < (int)RenderBackend::Count; ++i)
+    {
+        RenderBackend backend = (RenderBackend)i;
+        if (name == getBackendName(backend))
+        {
+            return backend;
+        }
+    }
+
+    return RenderBackend::None;
+}
+
+const char* Engine::getBackendName(RenderBackend backend)
+{
+    switch (backend)
+    {
+        case RenderBackend::D3D12:  return "d3d12";
+        case RenderBackend::Metal:  return "metal";
+        case RenderBackend::Vulkan: return "vulkan";
+        default:                    return "none";
+    }
 }
 
 Shader* Engine::createShader()
 {
-#ifdef PLATFORM_WINDOWS
-    D3D12Shader* newShader = new D3D12Shader();
-    return newShader;
-#else
-    MetalShader* newShader = new MetalShader();
-    return newShader;
+    switch (instance()->m_backend)
+    {
+#ifdef TOYRAYGUN_BACKEND_D3D12
+        case RenderBackend::D3D12:
+            return new D3D12Shader();
 #endif
+#ifdef TOYRAYGUN_BACKEND_METAL
+        case RenderBackend::Metal:
+            return new MetalShader();
+#endif
+        default:
+            return nullptr;
+    }
 }
 
 Renderer* Engine::createRenderer()
 {
-#ifdef PLATFORM_WINDOWS
-    D3D12Renderer* newRenderer = new D3D12Renderer();
-    return newRenderer;
-#else
-    MetalRenderer* newRenderer = new MetalRenderer();
-    return newRenderer;
+    switch (instance()->m_backend)
+    {
+#ifdef TOYRAYGUN_BACKEND_D3D12
+        case RenderBackend::D3D12:
+            return new D3D12Renderer();
 #endif
+#ifdef TOYRAYGUN_BACKEND_METAL
+        case RenderBackend::Metal:
+            return new MetalRenderer();
+#endif
+        default:
+            return nullptr;
+    }
 }
 
 std::string Engine::getRuntimeShaderPath()
 {
-#ifdef PLATFORM_WINDOWS
-    return "shaders/d3d12/";
-#else
-    return "shaders/metal/";
-#endif
+    switch (instance()->m_backend)
+    {
+        case RenderBackend::Metal:
+            return "shaders/metal/";
+
+        // Vulkan will share the HLSL shaders with D3D12 (compiled to SPIR-V by DXC).
+        case RenderBackend::D3D12:
+        case RenderBackend::Vulkan:
+            return "shaders/d3d12/";
+
+        default:
+            return "";
+    }
 }
 
 std::string Engine::getRuntimeShaderExt()
 {
-#ifdef PLATFORM_WINDOWS
-    return "hlsl";
-#else
-    return "metal";
-#endif
+    switch (instance()->m_backend)
+    {
+        case RenderBackend::Metal:
+            return "metal";
+
+        case RenderBackend::D3D12:
+        case RenderBackend::Vulkan:
+            return "hlsl";
+
+        default:
+            return "";
+    }
 }
 
-void Engine::init(int width, int height)
+bool Engine::init(int width, int height, RenderBackend backend)
 {
+    if (!isBackendAvailable(backend))
+    {
+        std::cout << "Rendering backend '" << getBackendName(backend) << "' is not available in this build." << std::endl;
+        return false;
+    }
+
+    m_backend = backend;
     m_quit = false;
     m_width = width;
     m_height = height;
-    
-#ifdef __APPLE__
-    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "metal");
-#endif
-    
-    SDL_InitSubSystem(SDL_INIT_VIDEO);
-    m_window = SDL_CreateWindow("Toy Raygun", 32, 32, m_width, m_height, SDL_WINDOW_ALLOW_HIGHDPI);
-    m_renderer = SDL_CreateRenderer(m_window, -1, SDL_RENDERER_PRESENTVSYNC);
+
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
+    {
+        std::cout << "Failed to initialize SDL video: " << SDL_GetError() << std::endl;
+        return false;
+    }
+
+    Uint32 windowFlags = SDL_WINDOW_ALLOW_HIGHDPI;
+    if (m_backend == RenderBackend::Vulkan)
+    {
+        windowFlags |= SDL_WINDOW_VULKAN;
+    }
+
+    m_window = SDL_CreateWindow("Toy Raygun", 32, 32, m_width, m_height, windowFlags);
+    if (m_window == nullptr)
+    {
+        std::cout << "Failed to create window: " << SDL_GetError() << std::endl;
+        return false;
+    }
+
+    // Metal gets its CAMetalLayer through an SDL renderer. The other backends create their
+    // own swapchain on the native window, and an SDL renderer would compete for it.
+    if (m_backend == RenderBackend::Metal)
+    {
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "metal");
+        m_renderer = SDL_CreateRenderer(m_window, -1, SDL_RENDERER_PRESENTVSYNC);
+        if (m_renderer == nullptr)
+        {
+            std::cout << "Failed to create SDL Metal renderer: " << SDL_GetError() << std::endl;
+            return false;
+        }
+    }
+
+    return true;
 }
 
 void Engine::destroy()
 {
-    SDL_DestroyRenderer(m_renderer);
-    SDL_DestroyWindow(m_window);
+    if (m_renderer != nullptr)
+    {
+        SDL_DestroyRenderer(m_renderer);
+        m_renderer = nullptr;
+    }
+
+    if (m_window != nullptr)
+    {
+        SDL_DestroyWindow(m_window);
+        m_window = nullptr;
+    }
+
     SDL_Quit();
+}
+
+RenderBackend Engine::getBackend()
+{
+    return m_backend;
 }
 
 int Engine::getWidth()
@@ -164,7 +316,7 @@ void Engine::initPIXDebugger()
 {
 #ifdef PLATFORM_WINDOWS
     // Check to see if a copy of WinPixGpuCapturer.dll has already been injected into the application.
-    // This may happen if the application is launched through the PIX UI. 
+    // This may happen if the application is launched through the PIX UI.
     if (GetModuleHandleW(L"WinPixGpuCapturer.dll") == nullptr)
     {
         const std::wstring capturerPath = GetLatestWinPixGpuCapturerPath();
