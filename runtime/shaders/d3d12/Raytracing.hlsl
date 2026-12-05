@@ -194,9 +194,6 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
     // Default
     if (materialID == MATERIAL_DEFAULT)
     {
-        uint offset = RandomTexture[DispatchRaysIndex().xy].x;
-
-        // Apply a random offset to random number index to decorrelate pixels
         float2 r = float2(halton(uniforms.frameIndex, 0),
                           halton(uniforms.frameIndex, 1));
 
@@ -214,21 +211,28 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
         bool shadowRayHit = traceShadowRay(shadowRay, payload.recursionDepth);
         float shadowFactor = shadowRayHit ? 0.0 : 1.0;
 
-        r = float2(halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 2),
-                   halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 3));
+        // Only sample a secondary ray if it can be traced. At the depth limit,
+        // the secondary ray's Halton dimensions are outside the prime table.
+        float3 secondaryLightColor = 0.0f;
+        if (payload.recursionDepth < MAX_BOUNCES)
+        {
+            uint offset = RandomTexture[DispatchRaysIndex().xy].x;
+            float2 bounceSample = float2(halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 2),
+                                         halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 3));
 
-        // Trace Secondary Ray
-        float3 sampleDirection = sampleCosineWeightedHemisphere(r);
-        sampleDirection = alignHemisphereWithNormal(sampleDirection, vertexNormal);
-        sampleDirection = normalize(sampleDirection);
+            // Trace Secondary Ray
+            float3 sampleDirection = sampleCosineWeightedHemisphere(bounceSample);
+            sampleDirection = alignHemisphereWithNormal(sampleDirection, vertexNormal);
+            sampleDirection = normalize(sampleDirection);
 
-        RayDesc secondaryRay;
-        secondaryRay.Origin = hitPosition;
-        secondaryRay.Direction = normalize(sampleDirection);
-        secondaryRay.TMin = 0.001;
-        secondaryRay.TMax = 10000.0;
+            RayDesc secondaryRay;
+            secondaryRay.Origin = hitPosition;
+            secondaryRay.Direction = normalize(sampleDirection);
+            secondaryRay.TMin = 0.001;
+            secondaryRay.TMax = 10000.0;
 
-        float3 secondaryLightColor = tracePrimaryRay(secondaryRay, payload.recursionDepth).rgb;
+            secondaryLightColor = tracePrimaryRay(secondaryRay, payload.recursionDepth).rgb;
+        }
 
         // Final Color
         payload.color = float4((primaryLightColor * vertexColor * shadowFactor) + (secondaryLightColor * vertexColor), 1.0);
