@@ -9,7 +9,7 @@ A fun project to explore the differences between DirectX 12, Metal, and Vulkan r
 - DirectX12
 - Metal
 - Vulkan
-- Windows & OSX
+- Windows, Linux, and OSX
 - Runtime shader compilation
 - Cornell Box scene
 - SDL2 window and input
@@ -18,7 +18,6 @@ A fun project to explore the differences between DirectX 12, Metal, and Vulkan r
 
 # To Be Completed
 
-- Linux
 - OBJ and Texture support
 
 # Usage
@@ -43,8 +42,11 @@ ToyRaygun [--backend <name>] [--output <file.png>] [--frames <count>]
 
 # Screenshots
 
-## Metal
-![Toy Raygun Metal](img/screenshot_metal.png?raw=true "Toy Raygun Metal")
-
-## D3D12
+## D3D12 (Windows)
 ![Toy Raygun D3D12](img/screenshot_windows_d3d12.png?raw=true "Toy Raygun D3D12")
+
+## Vulkan (Linux)
+![Toy Raygun Vulkan](img/screenshot_linux_vulkan.png?raw=true "Toy Raygun Vuklan")
+
+## Metal (OSX)
+![Toy Raygun Metal](img/screenshot_metal.png?raw=true "Toy Raygun Metal")
