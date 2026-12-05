@@ -2,6 +2,7 @@ local pkgconfig = require 'pkgconfig'
 local addExternalIncludeDirs = externalincludedirs or sysincludedirs
 
 local LIB_DIR = "lib/"
+local IMGUI_DIR = path.join(LIB_DIR, "imgui")
 local LINUX_DXC_DIR = path.join(LIB_DIR, "DirectXShaderCompiler/linux-x64")
 local RUNTIME_DIR = "runtime/"
 local SRC_DIR = "src/"
@@ -111,6 +112,8 @@ project "ToyRaygun"
         exceptionhandling "On"
         staticruntime "On"
 
+        addExternalIncludeDirs { path.join(IMGUI_DIR, "include") }
+
         includedirs {
             path.join(LIB_DIR, "SDL2-2.0.18/include/"),  
             path.join(LIB_DIR, "bx/include/compat/msvc/"),
@@ -141,10 +144,16 @@ project "ToyRaygun"
         }
 
     filter { "system:windows", "configurations:Debug*" }
-        links { path.join(LIB_DIR, "bx/lib/x64/bxDebug") }
+        links {
+            path.join(LIB_DIR, "bx/lib/x64/bxDebug"),
+            path.join(IMGUI_DIR, "lib/x64/imguiDebug")
+        }
 
     filter { "system:windows", "configurations:Release*" }
-        links { path.join(LIB_DIR, "bx/lib/x64/bxRelease") }
+        links {
+            path.join(LIB_DIR, "bx/lib/x64/bxRelease"),
+            path.join(IMGUI_DIR, "lib/x64/imguiRelease")
+        }
 
     filter { "files:**.hlsl" }
         if excludefrombuild then
@@ -180,13 +189,17 @@ project "ToyRaygun"
 
     filter "system:linux"
         includedirs { "/usr/include/SDL2" }
-        addExternalIncludeDirs { path.join(LINUX_DXC_DIR, "include/dxc") }
+        addExternalIncludeDirs {
+            path.join(LINUX_DXC_DIR, "include/dxc"),
+            path.join(IMGUI_DIR, "include")
+        }
 
         libdirs {
             path.join(LIB_DIR, "bx/lib/linux-x64"),
-            path.join(LINUX_DXC_DIR, "lib")
+            path.join(LINUX_DXC_DIR, "lib"),
+            path.join(IMGUI_DIR, "lib/linux-x64")
         }
-        links { "bx%{cfg.buildcfg}", "SDL2", "dxcompiler", "dl" }
+        links { "bx%{cfg.buildcfg}", "imgui%{cfg.buildcfg}", "SDL2", "dxcompiler", "dl" }
 
         runpathdirs { "%{cfg.buildtarget.directory}" }
         postbuildcommands {
