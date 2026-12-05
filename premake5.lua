@@ -163,6 +163,8 @@ project "ToyRaygun"
         end
 
     filter "system:macosx"
+        addExternalIncludeDirs { path.join(IMGUI_DIR, "include") }
+
         files {
             path.join(SRC_DIR, "engine/Metal/**.mm"),
             path.join(SRC_DIR, "engine/Metal/**.h"),
@@ -170,11 +172,13 @@ project "ToyRaygun"
         }
 
         libdirs { 
-            path.join(LIB_DIR, "bx/lib/osx/")
+            path.join(LIB_DIR, "bx/lib/osx/"),
+            path.join(IMGUI_DIR, "lib/osx")
         }
 
         links { 
             "bx%{cfg.buildcfg}",
+            "imgui%{cfg.buildcfg}",
 
             "Metal.framework",
             "MetalPerformanceShaders.framework",
