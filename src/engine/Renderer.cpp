@@ -5,6 +5,9 @@
 
 #include "Renderer.h"
 #include "Texture.h"
+
+#include <cstring>
+
 using namespace toyraygun;
 
 Renderer::Renderer() :
@@ -104,7 +107,7 @@ bool Renderer::saveCapturePNG(const std::string& path)
 
 void Renderer::getViewProjMtx(float* mtxOut)
 {
-    memcpy(mtxOut, m_viewProjMtx, sizeof(m_viewProjMtx));
+    std::memcpy(mtxOut, m_viewProjMtx, sizeof(m_viewProjMtx));
 }
 
 bx::Vec3 Renderer::getCameraPosition()
@@ -126,7 +129,7 @@ void Renderer::setCameraLookAt(bx::Vec3 position)
 
 void Renderer::updateCamera()
 {
-    bx::mtxLookAt(m_viewMtx, m_eye, m_at, m_up, bx::Handness::Right);
-    bx::mtxProj(m_projMtx, 45.0f, m_aspectRatio, 1.0f, 125.0f, true, bx::Handness::Right);
+    bx::mtxLookAt(m_viewMtx, m_eye, m_at, m_up, bx::Handedness::Right);
+    bx::mtxProj(m_projMtx, 45.0f, m_aspectRatio, 1.0f, 125.0f, true, bx::Handedness::Right);
     bx::mtxMul(m_viewProjMtx, m_viewMtx, m_projMtx);
 }

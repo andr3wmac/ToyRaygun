@@ -2,6 +2,7 @@ local pkgconfig = require 'pkgconfig'
 local addExternalIncludeDirs = externalincludedirs or sysincludedirs
 
 local LIB_DIR = "lib/"
+local LINUX_DXC_DIR = path.join(LIB_DIR, "DirectXShaderCompiler/linux-x64")
 local RUNTIME_DIR = "runtime/"
 local SRC_DIR = "src/"
 
@@ -32,7 +33,7 @@ solution "ToyRaygun"
 project "ToyRaygun"
     kind "ConsoleApp"
     language "C++"
-    cppdialect "C++14"
+    cppdialect "C++20"
     exceptionhandling "Off"
     rtti "Off"
     warnings "Default"
@@ -46,9 +47,7 @@ project "ToyRaygun"
         "NOMINMAX"
     }
 
-    addExternalIncludeDirs {
-        path.join(LIB_DIR, "bx/include/")  
-    }
+    addExternalIncludeDirs { path.join(LIB_DIR, "bx/include/") }
 
     includedirs {
         SRC_DIR,
@@ -76,13 +75,13 @@ project "ToyRaygun"
     -- Rendering backends compiled into the build. More than one can be enabled per
     -- platform, the backend used is selected at runtime with --backend <name>.
     filter "system:windows"
-        defines { "TOYRAYGUN_BACKEND_D3D12", "TOYRAYGUN_BACKEND_VULKAN" }
+        defines { "TOYRAYGUN_BACKEND_D3D12" }
 
     filter "system:macosx"
         defines { "TOYRAYGUN_BACKEND_METAL" }
 
     -- HLSL compiled with DXC, shared by the D3D12 (DXIL) and Vulkan (SPIR-V) backends.
-    filter "system:windows"
+    filter "system:windows or linux"
         files {
             path.join(SRC_DIR, "engine/DXC/**.cpp"),
             path.join(SRC_DIR, "engine/DXC/**.h")
@@ -90,8 +89,8 @@ project "ToyRaygun"
 
     -- Vulkan: headers, volk (function loader) and VMA (memory allocator) are vendored in lib/.
     -- Vulkan functions are loaded at runtime by volk, so nothing links against the Vulkan loader.
-    filter "system:windows"
-        defines { "VK_NO_PROTOTYPES" }
+    filter "system:windows or linux"
+        defines { "TOYRAYGUN_BACKEND_VULKAN", "VK_NO_PROTOTYPES" }
 
         addExternalIncludeDirs {
             path.join(LIB_DIR, "Vulkan-Headers/include/"),
@@ -104,6 +103,9 @@ project "ToyRaygun"
             path.join(SRC_DIR, "engine/Vulkan/**.h"),
             path.join(LIB_DIR, "volk/volk.c")
         }
+
+    filter "action:vs*"
+        buildoptions { "/Zc:__cplusplus" }
 
     filter "system:windows"
         exceptionhandling "On"
@@ -175,6 +177,21 @@ project "ToyRaygun"
         pkgconfig.add_includes("sdl2")
         pkgconfig.add_links("sdl2")
     end
+
+    filter "system:linux"
+        includedirs { "/usr/include/SDL2" }
+        addExternalIncludeDirs { path.join(LINUX_DXC_DIR, "include/dxc") }
+
+        libdirs {
+            path.join(LIB_DIR, "bx/lib/linux-x64"),
+            path.join(LINUX_DXC_DIR, "lib")
+        }
+        links { "bx%{cfg.buildcfg}", "SDL2", "dxcompiler", "dl" }
+
+        runpathdirs { "%{cfg.buildtarget.directory}" }
+        postbuildcommands {
+            "{COPYFILE} \"" .. path.getabsolute(path.join(LINUX_DXC_DIR, "lib/libdxcompiler.so")) .. "\" \"%{cfg.buildtarget.directory}/libdxcompiler.so\"",
+        }
 
     filter {}
 

@@ -1,1 +1,1 @@
-./bin/premake5 xcode4
+./bin/premake5_osx xcode4
