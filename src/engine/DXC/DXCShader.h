@@ -23,73 +23,73 @@ namespace toyraygun
     template <typename T>
     class DXCRef
     {
-    protected:
-        T* m_ptr;
+        protected:
+            T* m_ptr;
 
-    public:
-        DXCRef() : m_ptr(nullptr) {}
-        ~DXCRef() { reset(); }
+        public:
+            DXCRef() : m_ptr(nullptr) {}
+            ~DXCRef() { reset(); }
 
-        DXCRef(const DXCRef&) = delete;
-        DXCRef& operator=(const DXCRef&) = delete;
+            DXCRef(const DXCRef&) = delete;
+            DXCRef& operator=(const DXCRef&) = delete;
 
-        DXCRef(DXCRef&& other) : m_ptr(other.m_ptr) { other.m_ptr = nullptr; }
-        DXCRef& operator=(DXCRef&& other)
-        {
-            if (this != &other)
+            DXCRef(DXCRef&& other) : m_ptr(other.m_ptr) { other.m_ptr = nullptr; }
+            DXCRef& operator=(DXCRef&& other)
+            {
+                if (this != &other)
+                {
+                    reset();
+                    m_ptr = other.m_ptr;
+                    other.m_ptr = nullptr;
+                }
+                return *this;
+            }
+
+            void reset()
+            {
+                if (m_ptr != nullptr)
+                {
+                    m_ptr->Release();
+                    m_ptr = nullptr;
+                }
+            }
+
+            // Releases the current object and returns the address to receive a new one.
+            T** put()
             {
                 reset();
-                m_ptr = other.m_ptr;
-                other.m_ptr = nullptr;
+                return &m_ptr;
             }
-            return *this;
-        }
 
-        void reset()
-        {
-            if (m_ptr != nullptr)
-            {
-                m_ptr->Release();
-                m_ptr = nullptr;
-            }
-        }
-
-        // Releases the current object and returns the address to receive a new one.
-        T** put()
-        {
-            reset();
-            return &m_ptr;
-        }
-
-        T* get() const { return m_ptr; }
-        T* operator->() const { return m_ptr; }
-        explicit operator bool() const { return m_ptr != nullptr; }
+            T* get() const { return m_ptr; }
+            T* operator->() const { return m_ptr; }
+            explicit operator bool() const { return m_ptr != nullptr; }
     };
 
     // Compiles HLSL with the DirectX Shader Compiler (DXC). The backend decides what DXC
     // produces through getCompileArguments(), e.g. DXIL for D3D12 or SPIR-V for Vulkan.
     class DXCShader : public Shader
     {
-    protected:
-        static DXCRef<IDxcLibrary> s_library;
-        static DXCRef<IDxcCompiler> s_compiler;
+        protected:
+            static DXCRef<IDxcLibrary> s_library;
+            static DXCRef<IDxcCompiler> s_compiler;
 
-        DXCRef<IDxcBlobEncoding> m_sourceBlob;
-        std::vector<DXCRef<IDxcBlob>> m_compiledBlobs;
+            DXCRef<IDxcBlobEncoding> m_sourceBlob;
+            std::vector<DXCRef<IDxcBlob>> m_compiledBlobs;
 
-        // Extra command line arguments passed to DXC for every compile.
-        virtual std::vector<std::wstring> getCompileArguments();
+            // Extra command line arguments passed to DXC for every compile.
+            virtual std::vector<std::wstring> getCompileArguments();
 
-        bool compileBlob(ShaderFunctionType slot, const std::wstring& sourceName, const std::wstring& entryPoint, const std::wstring& targetProfile);
+            bool compileBlob(ShaderFunctionType slot, const std::wstring& sourceName, const std::wstring& entryPoint, const std::wstring& targetProfile);
 
-    public:
-        DXCShader();
+        public:
+            DXCShader();
 
-        virtual bool compile(ShaderType type);
+            virtual bool compile(ShaderType type);
 
-        virtual void* getBufferPointer(ShaderFunctionType type = ShaderFunctionType::None);
-        virtual size_t getBufferSize(ShaderFunctionType type = ShaderFunctionType::None);
-        virtual void* getCompiledShader(ShaderFunctionType type = ShaderFunctionType::None);
+            virtual void* getBufferPointer(ShaderFunctionType type = ShaderFunctionType::None);
+            virtual size_t getBufferSize(ShaderFunctionType type = ShaderFunctionType::None);
+            virtual void* getCompiledShader(ShaderFunctionType type = ShaderFunctionType::None);
     };
 }
 

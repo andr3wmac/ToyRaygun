@@ -28,132 +28,132 @@ using Microsoft::WRL::ComPtr;
 
 class D3D12Renderer : public toyraygun::Renderer
 {
-public:
-    D3D12Renderer();
+    public:
+        D3D12Renderer();
 
-    // Setup
-    virtual bool init();
-    virtual void destroy();
-    virtual void loadScene(toyraygun::Scene* scene);
+        // Setup
+        virtual bool init();
+        virtual void destroy();
+        virtual void loadScene(toyraygun::Scene* scene);
 
-    // Rendering
-    virtual void renderFrame();
+        // Rendering
+        virtual void renderFrame();
 
-    // Capture
-    virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
+        // Capture
+        virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
 
-private:
+    private:
 
-    // Index Buffer Type
-    typedef UINT32 Index;
+        // Index Buffer Type
+        typedef UINT32 Index;
 
-    // Vertex Buffer Type
-    struct Vertex
-    {
-        DirectX::XMFLOAT3 position;
-        DirectX::XMFLOAT3 normal;
-        DirectX::XMFLOAT3 color;
-    };
+        // Vertex Buffer Type
+        struct Vertex
+        {
+            DirectX::XMFLOAT3 position;
+            DirectX::XMFLOAT3 normal;
+            DirectX::XMFLOAT3 color;
+        };
 
-    static const UINT kDefaultSwapChainBuffers = 3;
-    std::unique_ptr<D3D12Device> m_device;
+        static const UINT kDefaultSwapChainBuffers = 3;
+        std::unique_ptr<D3D12Device> m_device;
 
-    // We'll allocate space for several of these and they will need to be padded for alignment.
-    static_assert(sizeof(toyraygun::Uniforms) < D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT, "Checking the size here.");
+        // We'll allocate space for several of these and they will need to be padded for alignment.
+        static_assert(sizeof(toyraygun::Uniforms) < D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT, "Checking the size here.");
 
-    union AlignedSceneConstantBuffer
-    {
-        toyraygun::Uniforms constants;
-        uint8_t alignmentPadding[D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT];
-    };
-    AlignedSceneConstantBuffer* m_mappedConstantData;
-    ComPtr<ID3D12Resource>      m_perFrameConstants;
+        union AlignedSceneConstantBuffer
+        {
+            toyraygun::Uniforms constants;
+            uint8_t alignmentPadding[D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT];
+        };
+        AlignedSceneConstantBuffer* m_mappedConstantData;
+        ComPtr<ID3D12Resource>      m_perFrameConstants;
 
-    // DirectX Raytracing (DXR) attributes
-    ComPtr<ID3D12Device5>              m_dxrDevice;
-    ComPtr<ID3D12GraphicsCommandList5> m_dxrCommandList;
-    ComPtr<ID3D12StateObject>          m_dxrStateObject;
+        // DirectX Raytracing (DXR) attributes
+        ComPtr<ID3D12Device5>              m_dxrDevice;
+        ComPtr<ID3D12GraphicsCommandList5> m_dxrCommandList;
+        ComPtr<ID3D12StateObject>          m_dxrStateObject;
 
-    // Root signatures
-    ComPtr<ID3D12RootSignature> m_raytracingGlobalRootSignature;
-    ComPtr<ID3D12RootSignature> m_raytracingLocalRootSignature;
+        // Root signatures
+        ComPtr<ID3D12RootSignature> m_raytracingGlobalRootSignature;
+        ComPtr<ID3D12RootSignature> m_raytracingLocalRootSignature;
 
-    // Descriptors
-    ComPtr<ID3D12DescriptorHeap> m_descriptorHeap;
-    UINT m_descriptorsAllocated;
-    UINT m_descriptorSize;
+        // Descriptors
+        ComPtr<ID3D12DescriptorHeap> m_descriptorHeap;
+        UINT m_descriptorsAllocated;
+        UINT m_descriptorSize;
     
-    // Scene
-    toyraygun::Uniforms m_sceneCB[kDefaultSwapChainBuffers];
-    D3D12Buffer m_indexBuffer;
-    D3D12Buffer m_vertexBuffer;
-    D3D12Buffer m_materialIDBuffer;
+        // Scene
+        toyraygun::Uniforms m_sceneCB[kDefaultSwapChainBuffers];
+        D3D12Buffer m_indexBuffer;
+        D3D12Buffer m_vertexBuffer;
+        D3D12Buffer m_materialIDBuffer;
 
-    // Acceleration structure
-    ComPtr<ID3D12Resource> m_bottomLevelAccelerationStructure;
-    ComPtr<ID3D12Resource> m_topLevelAccelerationStructure;
+        // Acceleration structure
+        ComPtr<ID3D12Resource> m_bottomLevelAccelerationStructure;
+        ComPtr<ID3D12Resource> m_topLevelAccelerationStructure;
 
-    // Raytracing input
-    D3D12Texture m_randomTexture;
-    ComPtr<ID3D12Resource> m_randomTextureUpload;
+        // Raytracing input
+        D3D12Texture m_randomTexture;
+        ComPtr<ID3D12Resource> m_randomTextureUpload;
 
-    // Raytracing output
-    D3D12Texture m_raytracingOutput;
+        // Raytracing output
+        D3D12Texture m_raytracingOutput;
 
-    // Raytracing shader tables
-    static const wchar_t* kPrimaryHitGroupName;
-    static const wchar_t* kShadowHitGroupName;
-    ComPtr<ID3D12Resource> m_missShaderTable;
-    ComPtr<ID3D12Resource> m_hitGroupShaderTable;
-    ComPtr<ID3D12Resource> m_rayGenShaderTable;
+        // Raytracing shader tables
+        static const wchar_t* kPrimaryHitGroupName;
+        static const wchar_t* kShadowHitGroupName;
+        ComPtr<ID3D12Resource> m_missShaderTable;
+        ComPtr<ID3D12Resource> m_hitGroupShaderTable;
+        ComPtr<ID3D12Resource> m_rayGenShaderTable;
 
-    void createRaytracingPipeline();
-    void performRaytracing();
+        void createRaytracingPipeline();
+        void performRaytracing();
 
-    // Accumulate
-    ComPtr<ID3D12RootSignature> m_accumulateRootSignature;
-    ComPtr<ID3D12PipelineState> m_accumlateStateObject;
-    D3D12Texture m_accumulateOutput;
+        // Accumulate
+        ComPtr<ID3D12RootSignature> m_accumulateRootSignature;
+        ComPtr<ID3D12PipelineState> m_accumlateStateObject;
+        D3D12Texture m_accumulateOutput;
 
-    void createAccumulatePipeline();
-    void performAccumulate();
+        void createAccumulatePipeline();
+        void performAccumulate();
 
-    // Post Processing
-    ComPtr<ID3D12RootSignature> m_postProcessingRootSignature;
-    ComPtr<ID3D12PipelineState> m_postProcessingStateObject;
-    D3D12Texture m_postProcessingOutput;
-    D3D12Buffer m_quadVertexBuffer;
-    D3D12_VERTEX_BUFFER_VIEW m_quadVertexBufferView;
+        // Post Processing
+        ComPtr<ID3D12RootSignature> m_postProcessingRootSignature;
+        ComPtr<ID3D12PipelineState> m_postProcessingStateObject;
+        D3D12Texture m_postProcessingOutput;
+        D3D12Buffer m_quadVertexBuffer;
+        D3D12_VERTEX_BUFFER_VIEW m_quadVertexBufferView;
 
-    void createPostProcessingPipeline();
-    void performPostProcessing();
+        void createPostProcessingPipeline();
+        void performPostProcessing();
 
-    // Capture
-    ComPtr<ID3D12Resource> m_captureReadback;
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_captureFootprint;
-    bool m_captureRecorded;
+        // Capture
+        ComPtr<ID3D12Resource> m_captureReadback;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_captureFootprint;
+        bool m_captureRecorded;
 
-    void recordCapture();
+        void recordCapture();
 
-    void createRandomTexture();
-    void updateUniforms();
-    void createOutputTextures();
-    void createTexture(D3D12Texture& texture, DXGI_FORMAT format);
+        void createRandomTexture();
+        void updateUniforms();
+        void createOutputTextures();
+        void createTexture(D3D12Texture& texture, DXGI_FORMAT format);
 
-    // Other
-    void RecreateD3D();
-    void CreateConstantBuffers();
-    void CreateWindowSizeDependentResources();
-    void ReleaseDeviceDependentResources();
-    void ReleaseWindowSizeDependentResources();
-    void CreateRaytracingInterfaces();
-    void SerializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig);
-    void CreateLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline);
-    void CreateDescriptorHeap();
-    void BuildGeometry(toyraygun::Scene* scene);
-    void BuildAccelerationStructures();
-    void BuildShaderTables();
-    void UpdateForSizeChange(UINT clientWidth, UINT clientHeight);
-    UINT AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);
-    UINT CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize);
+        // Other
+        void RecreateD3D();
+        void CreateConstantBuffers();
+        void CreateWindowSizeDependentResources();
+        void ReleaseDeviceDependentResources();
+        void ReleaseWindowSizeDependentResources();
+        void CreateRaytracingInterfaces();
+        void SerializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig);
+        void CreateLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline);
+        void CreateDescriptorHeap();
+        void BuildGeometry(toyraygun::Scene* scene);
+        void BuildAccelerationStructures();
+        void BuildShaderTables();
+        void UpdateForSizeChange(UINT clientWidth, UINT clientHeight);
+        UINT AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);
+        UINT CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize);
 };

@@ -16,132 +16,130 @@ namespace toyraygun
 {
     class VulkanRenderer : public Renderer
     {
-    public:
-        VulkanRenderer();
+        public:
+            VulkanRenderer();
 
-        // Setup
-        virtual bool init();
-        virtual void destroy();
-        virtual void loadScene(Scene* scene);
+            // Setup
+            virtual bool init();
+            virtual void destroy();
+            virtual void loadScene(Scene* scene);
 
-        // Rendering
-        virtual void renderFrame();
+            // Rendering
+            virtual void renderFrame();
 
-        // Capture
-        virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
+            // Capture
+            virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
 
-    private:
-        VulkanDevice m_device;
+        private:
+            VulkanDevice m_device;
 
-        // Uniforms
-        // One buffer per frame in flight: the CPU writes frame N+1's values while the GPU may
-        // still be reading frame N's. Persistently mapped, like D3D12's upload heap constants.
-        Uniforms m_uniforms;
-        VulkanDevice::Buffer m_uniformBuffers[VulkanDevice::kMaxFramesInFlight];
-        bool createUniformBuffers();
-        void updateUniforms();
+            // Uniforms
+            // One buffer per frame in flight: the CPU writes frame N+1's values while the GPU may
+            // still be reading frame N's. Persistently mapped, like D3D12's upload heap constants.
+            Uniforms m_uniforms;
+            VulkanDevice::Buffer m_uniformBuffers[VulkanDevice::kMaxFramesInFlight];
+            bool createUniformBuffers();
+            void updateUniforms();
 
-        // Shader modules, created from the SPIR-V that VulkanShader compiled. The raytracing
-        // module holds all five raytracing entry points (raygen, hit and miss shaders).
-        VkShaderModule m_raytracingModule;
-        VkShaderModule m_accumulateModule;
-        VkShaderModule m_postProcessingVertexModule;
-        VkShaderModule m_postProcessingFragmentModule;
-        bool createShaderModules();
-        VkShaderModule createShaderModule(const char* shaderName, ShaderFunctionType functionType);
+            // Shader modules, created from the SPIR-V that VulkanShader compiled. The raytracing
+            // module holds all five raytracing entry points (raygen, hit and miss shaders).
+            VkShaderModule m_raytracingModule;
+            VkShaderModule m_accumulateModule;
+            VkShaderModule m_postProcessingVertexModule;
+            VkShaderModule m_postProcessingFragmentModule;
+            bool createShaderModules();
+            VkShaderModule createShaderModule(const char* shaderName, ShaderFunctionType functionType);
 
-        // Descriptors: what each pass's shaders can access, the counterpart of a D3D12 root
-        // signature. Each pass has a set layout (the bindings, matching [[vk::binding]] in the
-        // HLSL), a pipeline layout built from it, and one descriptor set per frame in flight
-        // because each frame points at its own uniform buffer.
-        struct PassLayout
-        {
-            VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
-            VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-            VkDescriptorSet sets[VulkanDevice::kMaxFramesInFlight] = {};
-        };
-        PassLayout m_raytracingLayout;
-        PassLayout m_accumulateLayout;
-        PassLayout m_postProcessingLayout;
-        VkDescriptorPool m_descriptorPool;
-        VkSampler m_postProcessingSampler;
+            // Descriptors: what each pass's shaders can access, the counterpart of a D3D12 root
+            // signature. Each pass has a set layout (the bindings, matching [[vk::binding]] in the
+            // HLSL), a pipeline layout built from it, and one descriptor set per frame in flight
+            // because each frame points at its own uniform buffer.
+            struct PassLayout
+            {
+                VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+                VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+                VkDescriptorSet sets[VulkanDevice::kMaxFramesInFlight] = {};
+            };
+            PassLayout m_raytracingLayout;
+            PassLayout m_accumulateLayout;
+            PassLayout m_postProcessingLayout;
+            VkDescriptorPool m_descriptorPool;
+            VkSampler m_postProcessingSampler;
 
-        bool createDescriptors();
-        bool createPassLayout(PassLayout& layout, std::initializer_list<VkDescriptorSetLayoutBinding> bindings,
-                              std::vector<VkDescriptorPoolSize>& poolSizes, const char* name);
-        void destroyPassLayout(PassLayout& layout);
-        void writeUniformBufferDescriptors(PassLayout& layout, uint32_t binding);
-        void writeImageDescriptors(PassLayout& layout, uint32_t binding, VkDescriptorType type, VkImageView view, VkImageLayout imageLayout);
-        void writeStorageBufferDescriptors(PassLayout& layout, uint32_t binding, VulkanDevice::Buffer& buffer);
-        void writeAccelerationStructureDescriptors(PassLayout& layout, uint32_t binding, VkAccelerationStructureKHR accelerationStructure);
+            bool createDescriptors();
+            bool createPassLayout(PassLayout& layout, std::initializer_list<VkDescriptorSetLayoutBinding> bindings, std::vector<VkDescriptorPoolSize>& poolSizes, const char* name);
+            void destroyPassLayout(PassLayout& layout);
+            void writeUniformBufferDescriptors(PassLayout& layout, uint32_t binding);
+            void writeImageDescriptors(PassLayout& layout, uint32_t binding, VkDescriptorType type, VkImageView view, VkImageLayout imageLayout);
+            void writeStorageBufferDescriptors(PassLayout& layout, uint32_t binding, VulkanDevice::Buffer& buffer);
+            void writeAccelerationStructureDescriptors(PassLayout& layout, uint32_t binding, VkAccelerationStructureKHR accelerationStructure);
 
-        // Output textures, both linear HDR (RGBA32F).
-        // Raytracing output: this frame's noisy image. Always in the GENERAL layout (storage image).
-        // Accumulate output: the running average of all frames. GENERAL while the accumulate pass
-        // writes it, SHADER_READ_ONLY_OPTIMAL while post processing samples it, and between frames.
-        VulkanDevice::Image m_raytracingOutput;
-        VulkanDevice::Image m_accumulateOutput;
-        bool createOutputTextures();
+            // Output textures, both linear HDR (RGBA32F).
+            // Raytracing output: this frame's noisy image. Always in the GENERAL layout (storage image).
+            // Accumulate output: the running average of all frames. GENERAL while the accumulate pass
+            // writes it, SHADER_READ_ONLY_OPTIMAL while post processing samples it, and between frames.
+            VulkanDevice::Image m_raytracingOutput;
+            VulkanDevice::Image m_accumulateOutput;
+            bool createOutputTextures();
 
-        // Random texture: per pixel random seeds (R32_UINT) for the raytracing shaders, generated
-        // with the same rand() calls as D3D12 so both backends get the same seeds.
-        VulkanDevice::Image m_randomTexture;
-        bool createRandomTexture();
+            // Random texture: per pixel random seeds (R32_UINT) for the raytracing shaders, generated
+            // with the same rand() calls as D3D12 so both backends get the same seeds.
+            VulkanDevice::Image m_randomTexture;
+            bool createRandomTexture();
 
-        // Scene geometry, in GPU local buffers. Index and vertex buffers are read both by the
-        // acceleration structure build and by the hit shaders, material IDs only by the shaders.
-        VulkanDevice::Buffer m_indexBuffer;
-        VulkanDevice::Buffer m_vertexBuffer;
-        VulkanDevice::Buffer m_materialIDBuffer;
-        uint32_t m_indexCount;
-        uint32_t m_vertexCount;
-        bool buildGeometry(Scene* scene);
+            // Scene geometry, in GPU local buffers. Index and vertex buffers are read both by the
+            // acceleration structure build and by the hit shaders, material IDs only by the shaders.
+            VulkanDevice::Buffer m_indexBuffer;
+            VulkanDevice::Buffer m_vertexBuffer;
+            VulkanDevice::Buffer m_materialIDBuffer;
+            uint32_t m_indexCount;
+            uint32_t m_vertexCount;
+            bool buildGeometry(Scene* scene);
 
-        // Acceleration structures: a bottom level (BLAS) holding the scene's triangles and a top
-        // level (TLAS) with a single instance of it. In Vulkan they're objects that live inside a
-        // buffer, which is where their memory comes from.
-        struct AccelerationStructure
-        {
-            VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
-            VulkanDevice::Buffer buffer;
-            VkDeviceAddress address = 0; // How instances refer to a BLAS.
-        };
-        AccelerationStructure m_bottomLevelAS;
-        AccelerationStructure m_topLevelAS;
-        bool buildAccelerationStructures();
-        bool createAccelerationStructure(AccelerationStructure& as, VkAccelerationStructureTypeKHR type, VkDeviceSize size, const char* name);
-        void destroyAccelerationStructure(AccelerationStructure& as);
+            // Acceleration structures: a bottom level (BLAS) holding the scene's triangles and a top
+            // level (TLAS) with a single instance of it. In Vulkan they're objects that live inside a
+            // buffer, which is where their memory comes from.
+            struct AccelerationStructure
+            {
+                VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+                VulkanDevice::Buffer buffer;
+                VkDeviceAddress address = 0; // How instances refer to a BLAS.
+            };
+            AccelerationStructure m_bottomLevelAS;
+            AccelerationStructure m_topLevelAS;
+            bool buildAccelerationStructures();
+            bool createAccelerationStructure(AccelerationStructure& as, VkAccelerationStructureTypeKHR type, VkDeviceSize size, const char* name);
+            void destroyAccelerationStructure(AccelerationStructure& as);
 
-        // Raytracing: the pipeline holds all five shaders, grouped the same way as D3D12's state
-        // object (raygen, two miss shaders, two hit groups). The shader binding table is a GPU
-        // buffer of shader group handles that vkCmdTraceRaysKHR picks shaders from, laid out in
-        // regions like D3D12's three shader tables.
-        VkPipeline m_raytracingPipeline;
-        VulkanDevice::Buffer m_shaderBindingTable;
-        VkStridedDeviceAddressRegionKHR m_raygenRegion;
-        VkStridedDeviceAddressRegionKHR m_missRegion;
-        VkStridedDeviceAddressRegionKHR m_hitRegion;
-        VkStridedDeviceAddressRegionKHR m_callableRegion; // Unused, stays empty.
-        bool createRaytracingPipeline();
-        bool createShaderBindingTable();
-        void performRaytracing(VkCommandBuffer cmd);
+            // Raytracing: the pipeline holds all five shaders, grouped the same way as D3D12's state
+            // object (raygen, two miss shaders, two hit groups). The shader binding table is a GPU
+            // buffer of shader group handles that vkCmdTraceRaysKHR picks shaders from, laid out in
+            // regions like D3D12's three shader tables.
+            VkPipeline m_raytracingPipeline;
+            VulkanDevice::Buffer m_shaderBindingTable;
+            VkStridedDeviceAddressRegionKHR m_raygenRegion;
+            VkStridedDeviceAddressRegionKHR m_missRegion;
+            VkStridedDeviceAddressRegionKHR m_hitRegion;
+            VkStridedDeviceAddressRegionKHR m_callableRegion; // Unused, stays empty.
+            bool createRaytracingPipeline();
+            bool createShaderBindingTable();
+            void performRaytracing(VkCommandBuffer cmd);
 
-        // Accumulate: a compute pass that averages the raytracing output into the accumulate output.
-        VkPipeline m_accumulatePipeline;
-        bool createAccumulatePipeline();
-        void performAccumulate(VkCommandBuffer cmd);
+            // Accumulate: a compute pass that averages the raytracing output into the accumulate output.
+            VkPipeline m_accumulatePipeline;
+            bool createAccumulatePipeline();
+            void performAccumulate(VkCommandBuffer cmd);
 
-        // Post processing: tonemaps the accumulate output into the render target with a fullscreen triangle.
-        VkPipeline m_postProcessingPipeline;
-        VulkanDevice::Buffer m_fullscreenTriangle;
-        bool createPostProcessingPipeline();
-        void performPostProcessing(VkCommandBuffer cmd, VulkanDevice::Image& target);
+            // Post processing: tonemaps the accumulate output into the render target with a fullscreen triangle.
+            VkPipeline m_postProcessingPipeline;
+            VulkanDevice::Buffer m_fullscreenTriangle;
+            bool createPostProcessingPipeline();
+            void performPostProcessing(VkCommandBuffer cmd, VulkanDevice::Image& target);
 
-        // Capture
-        VulkanDevice::Buffer m_captureReadback;
-        bool m_captureRecorded;
-        bool recordCapture(VkCommandBuffer cmd, VulkanDevice::Image& target,
-                           VkImageLayout layout, VkPipelineStageFlags2 lastStage, VkAccessFlags2 lastAccess);
+            // Capture
+            VulkanDevice::Buffer m_captureReadback;
+            bool m_captureRecorded;
+            bool recordCapture(VkCommandBuffer cmd, VulkanDevice::Image& target, VkImageLayout layout, VkPipelineStageFlags2 lastStage, VkAccessFlags2 lastAccess);
     };
 }
 

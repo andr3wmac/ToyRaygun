@@ -14,29 +14,29 @@ namespace toyraygun
 {
     class Texture
     {
-    protected:
-        void* m_data;
-        int m_width;
-        int m_height;
-        int m_channels;
+        protected:
+            void* m_data;
+            int m_width;
+            int m_height;
+            int m_channels;
         
-    public:
-        static Texture generateRandomTexture(int width, int height, int channels);
+        public:
+            static Texture generateRandomTexture(int width, int height, int channels);
 
-        // Writes tightly packed 8-bit pixel data to a PNG file.
-        static bool writePNG(const std::string& path, int width, int height, int channels, const uint8_t* data);
+            // Writes tightly packed 8-bit pixel data to a PNG file.
+            static bool writePNG(const std::string& path, int width, int height, int channels, const uint8_t* data);
         
-        virtual void init(int width, int height, int channels);
-        virtual bool loadFile(std::string path);
-        virtual void destroy();
+            virtual void init(int width, int height, int channels);
+            virtual bool loadFile(std::string path);
+            virtual void destroy();
 
-        virtual uint8_t* getBufferPointer();
-        virtual size_t getBufferSize();
-        virtual size_t getBufferStride();
+            virtual uint8_t* getBufferPointer();
+            virtual size_t getBufferSize();
+            virtual size_t getBufferStride();
         
-        virtual int getWidth();
-        virtual int getHeight();
-        virtual int getChannels();
+            virtual int getWidth();
+            virtual int getHeight();
+            virtual int getChannels();
     };
 }
 

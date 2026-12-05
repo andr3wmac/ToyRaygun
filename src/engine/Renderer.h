@@ -20,58 +20,58 @@ namespace toyraygun
 {
     class Renderer
     {
-    protected:
-        int m_frameIndex;
-        std::vector<Shader*> m_shaders;
+        protected:
+            int m_frameIndex;
+            std::vector<Shader*> m_shaders;
 
-        // Set by requestCapture(), backends copy the final image of the next frame for CPU readback and clear it.
-        bool m_captureRequested;
+            // Set by requestCapture(), backends copy the final image of the next frame for CPU readback and clear it.
+            bool m_captureRequested;
 
-        // Viewport dimensions.
-        int m_width;
-        int m_height;
-        float m_aspectRatio;
+            // Viewport dimensions.
+            int m_width;
+            int m_height;
+            float m_aspectRatio;
 
-        // Camera
-        bx::Vec3 m_eye;
-        bx::Vec3 m_up;
-        bx::Vec3 m_at;
-        float m_viewMtx[16];
-        float m_projMtx[16];
-        float m_viewProjMtx[16];
+            // Camera
+            bx::Vec3 m_eye;
+            bx::Vec3 m_up;
+            bx::Vec3 m_at;
+            float m_viewMtx[16];
+            float m_projMtx[16];
+            float m_viewProjMtx[16];
 
-        // Fills in the shader uniforms for the current frame (camera, light, frame index), the same
-        // for every backend. Backends copy the result into their own GPU buffers.
-        void fillUniforms(Uniforms& uniforms);
+            // Fills in the shader uniforms for the current frame (camera, light, frame index), the same
+            // for every backend. Backends copy the result into their own GPU buffers.
+            void fillUniforms(Uniforms& uniforms);
 
-    public:
-        Renderer();
+        public:
+            Renderer();
 
-        virtual bool init();
-        virtual void destroy();
-        virtual void loadScene(Scene* scene);
-        virtual void renderFrame();
+            virtual bool init();
+            virtual void destroy();
+            virtual void loadScene(Scene* scene);
+            virtual void renderFrame();
 
-        // Camera
-        void getViewProjMtx(float* mtxOut);
-        bx::Vec3 getCameraPosition();
-        void setCameraPosition(bx::Vec3 position);
-        void setCameraLookAt(bx::Vec3 position);
-        void updateCamera(); 
+            // Camera
+            void getViewProjMtx(float* mtxOut);
+            bx::Vec3 getCameraPosition();
+            void setCameraPosition(bx::Vec3 position);
+            void setCameraLookAt(bx::Vec3 position);
+            void updateCamera(); 
 
-        virtual void addShader(Shader* shader);
-        virtual Shader* getShader(std::string path);
+            virtual void addShader(Shader* shader);
+            virtual Shader* getShader(std::string path);
 
-        // Frame capture. Call requestCapture() before renderFrame() and the final (post-processed)
-        // image of that frame is copied back for the CPU. readCapture() blocks until the GPU has
-        // finished and returns it as tightly packed 8-bit RGBA, width * height * 4 bytes.
-        void requestCapture();
-        virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
-        bool saveCapturePNG(const std::string& path);
+            // Frame capture. Call requestCapture() before renderFrame() and the final (post-processed)
+            // image of that frame is copied back for the CPU. readCapture() blocks until the GPU has
+            // finished and returns it as tightly packed 8-bit RGBA, width * height * 4 bytes.
+            void requestCapture();
+            virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
+            bool saveCapturePNG(const std::string& path);
 
-        int getWidth() { return m_width; }
-        int getHeight() { return m_height; }
-        int getFrameIndex() { return m_frameIndex; }
+            int getWidth() { return m_width; }
+            int getHeight() { return m_height; }
+            int getFrameIndex() { return m_frameIndex; }
     };
 }
 

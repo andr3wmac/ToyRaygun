@@ -13,7 +13,8 @@
 
 namespace toyraygun
 {
-    enum class ShaderType {
+    enum class ShaderType 
+    {
         None = 0,
         Graphics,
         Compute,
@@ -21,7 +22,8 @@ namespace toyraygun
         Count
     };
 
-    enum class ShaderFunctionType {
+    enum class ShaderFunctionType 
+    {
         None = 0,
 
         // Graphics Types
@@ -41,36 +43,37 @@ namespace toyraygun
         Count
     };
 
-    struct ShaderFunction {
+    struct ShaderFunction 
+    {
         std::string functionName;
         ShaderFunctionType functionType;
     };
 
     class Shader
     {
-    protected:
-        std::vector<ShaderFunction> m_functions;
+        protected:
+            std::vector<ShaderFunction> m_functions;
 
-    public:
-        static std::vector<std::string> s_skipShaderIncludes;
+        public:
+            static std::vector<std::string> s_skipShaderIncludes;
 
-        std::string m_path;
-        std::string m_sourcePath;
-        std::stringstream m_sourceText;
+            std::string m_path;
+            std::string m_sourcePath;
+            std::stringstream m_sourceText;
 
-        virtual bool load(std::string path, bool preprocess = true);
-        virtual void preprocess();
-        virtual bool compile(ShaderType type);
+            virtual bool load(std::string path, bool preprocess = true);
+            virtual void preprocess();
+            virtual bool compile(ShaderType type);
 
-        virtual void addFunction(std::string functionName, ShaderFunctionType functionType = ShaderFunctionType::None);
-        virtual std::vector<std::string> getFunctionNames();
-        virtual std::string getFunction(ShaderFunctionType functionType);
-        virtual std::wstring getFunctionW(ShaderFunctionType functionType);
+            virtual void addFunction(std::string functionName, ShaderFunctionType functionType = ShaderFunctionType::None);
+            virtual std::vector<std::string> getFunctionNames();
+            virtual std::string getFunction(ShaderFunctionType functionType);
+            virtual std::wstring getFunctionW(ShaderFunctionType functionType);
 
-        virtual std::string getSourceText();
-        virtual void* getBufferPointer(ShaderFunctionType type = ShaderFunctionType::None);
-        virtual size_t getBufferSize(ShaderFunctionType type = ShaderFunctionType::None);
-        virtual void* getCompiledShader(ShaderFunctionType type = ShaderFunctionType::None);
+            virtual std::string getSourceText();
+            virtual void* getBufferPointer(ShaderFunctionType type = ShaderFunctionType::None);
+            virtual size_t getBufferSize(ShaderFunctionType type = ShaderFunctionType::None);
+            virtual void* getCompiledShader(ShaderFunctionType type = ShaderFunctionType::None);
     };
 }
 

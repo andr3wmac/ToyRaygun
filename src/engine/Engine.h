@@ -44,54 +44,54 @@ namespace toyraygun
 
     class Engine
     {
-    protected:
-        static Engine* m_instance;
+        protected:
+            static Engine* m_instance;
 
-        RenderBackend m_backend;
-        int m_width;
-        int m_height;
-        bool m_quit;
-        bool m_headless;
-        SDL_Window* m_window;
-        SDL_Renderer* m_renderer;
+            RenderBackend m_backend;
+            int m_width;
+            int m_height;
+            bool m_quit;
+            bool m_headless;
+            SDL_Window* m_window;
+            SDL_Renderer* m_renderer;
 
-        Engine();
+            Engine();
 
-    public:
-        static Engine* instance();
-        static void initPIXDebugger();
+        public:
+            static Engine* instance();
+            static void initPIXDebugger();
 
-        // Backend selection.
-        static bool isBackendAvailable(RenderBackend backend);
-        static RenderBackend getDefaultBackend();
-        static RenderBackend parseBackendName(const std::string& name);
-        static const char* getBackendName(RenderBackend backend);
+            // Backend selection.
+            static bool isBackendAvailable(RenderBackend backend);
+            static RenderBackend getDefaultBackend();
+            static RenderBackend parseBackendName(const std::string& name);
+            static const char* getBackendName(RenderBackend backend);
 
-        // Whether the backend can render offscreen without a window.
-        static bool isHeadlessSupported(RenderBackend backend);
+            // Whether the backend can render offscreen without a window.
+            static bool isHeadlessSupported(RenderBackend backend);
 
-        // Factories and paths, these depend on the backend passed to init().
-        static Shader* createShader();
-        static Renderer* createRenderer();
-        static std::string getRuntimeShaderPath();
-        static std::string getRuntimeShaderExt();
+            // Factories and paths, these depend on the backend passed to init().
+            static Shader* createShader();
+            static Renderer* createRenderer();
+            static std::string getRuntimeShaderPath();
+            static std::string getRuntimeShaderExt();
 
-        // When headless no window is created and the renderer draws to offscreen targets.
-        virtual bool init(int width, int height, RenderBackend backend, bool headless = false);
-        virtual void destroy();
+            // When headless no window is created and the renderer draws to offscreen targets.
+            virtual bool init(int width, int height, RenderBackend backend, bool headless = false);
+            virtual void destroy();
 
-        virtual RenderBackend getBackend();
-        virtual bool isHeadless();
-        virtual int getWidth();
-        virtual int getHeight();
-        virtual bool hasQuit();
-        virtual void pollEvents();
+            virtual RenderBackend getBackend();
+            virtual bool isHeadless();
+            virtual int getWidth();
+            virtual int getHeight();
+            virtual bool hasQuit();
+            virtual void pollEvents();
 
-        // nullptr when headless.
-        SDL_Window* getWindow() { return m_window; }
+            // nullptr when headless.
+            SDL_Window* getWindow() { return m_window; }
 
-        // Only created for backends that present through SDL's renderer (Metal), otherwise nullptr.
-        SDL_Renderer* getRenderer() { return m_renderer; }
+            // Only created for backends that present through SDL's renderer (Metal), otherwise nullptr.
+            SDL_Renderer* getRenderer() { return m_renderer; }
     };
 }
 

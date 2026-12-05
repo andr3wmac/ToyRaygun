@@ -13,25 +13,25 @@ namespace toyraygun
 {
     class Scene
     {
-    protected:
-        void addGeometry(bx::Vec3* vertices,
-            uint32_t* indices,
-            int triangleCount,
-            float* transformMtx,
-            bx::Vec3 color,
-            unsigned int materialID);
+        protected:
+            void addGeometry(bx::Vec3* vertices,
+                uint32_t* indices,
+                int triangleCount,
+                float* transformMtx,
+                bx::Vec3 color,
+                unsigned int materialID);
 
-    public:
-        std::vector<bx::Vec3> m_vertexBuffer;
-        std::vector<uint32_t> m_indexBuffer;
-        std::vector<bx::Vec3> m_normalBuffer;
-        std::vector<bx::Vec3> m_colorBuffer;
-        std::vector<uint32_t> m_materialIDBuffer;
+        public:
+            std::vector<bx::Vec3> m_vertexBuffer;
+            std::vector<uint32_t> m_indexBuffer;
+            std::vector<bx::Vec3> m_normalBuffer;
+            std::vector<bx::Vec3> m_colorBuffer;
+            std::vector<uint32_t> m_materialIDBuffer;
 
-        // Geometry
-        void addCube(bx::Vec3 color, float* transformMtx);
-        void addPlane(bx::Vec3 color, float* transformMtx);
-        void addAreaLight(bx::Vec3 color, float* transformMtx);
+            // Geometry
+            void addCube(bx::Vec3 color, float* transformMtx);
+            void addPlane(bx::Vec3 color, float* transformMtx);
+            void addAreaLight(bx::Vec3 color, float* transformMtx);
     };
 }
 

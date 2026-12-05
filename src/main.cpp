@@ -22,8 +22,7 @@ static void printUsage(const char* exeName)
     std::cout << "Usage: " << exeName << " [--backend <name>] [--output <file.png>] [--frames <count>]" << std::endl;
     std::cout << "  --backend <name>    Rendering backend to use." << std::endl;
     std::cout << "  --output <file.png> Render without a window and save the final frame as a PNG." << std::endl;
-    std::cout << "  --frames <count>    Number of frames to accumulate before exiting (default "
-              << kDefaultHeadlessFrames << " with --output, otherwise run until closed)." << std::endl;
+    std::cout << "  --frames <count>    Number of frames to accumulate before exiting (default " << kDefaultHeadlessFrames << " with --output, otherwise run until closed)." << std::endl;
     std::cout << "Available backends in this build:";
     for (int i = (int)RenderBackend::None + 1; i < (int)RenderBackend::Count; ++i)
     {
@@ -129,7 +128,8 @@ int main (int argc, char *args[])
             return -1;
         }
     }
-    else {
+    else 
+    {
         // Print error.
     }
 
@@ -144,7 +144,8 @@ int main (int argc, char *args[])
             return -1;
         }
     }
-    else {
+    else 
+    {
         // Print error.
     }
 
@@ -160,7 +161,8 @@ int main (int argc, char *args[])
             return -1;
         }
     }
-    else {
+    else 
+    {
         // Print error.
     }
 
@@ -215,8 +217,7 @@ int main (int argc, char *args[])
             return -1;
         }
 
-        std::cout << "Wrote " << outputPath << " (" << renderer->getWidth() << "x" << renderer->getHeight()
-                  << ", " << frameCount << " frames)" << std::endl;
+        std::cout << "Wrote " << outputPath << " (" << renderer->getWidth() << "x" << renderer->getHeight() << ", " << frameCount << " frames)" << std::endl;
     }
 
     // Release GPU resources before exit. Vulkan's validation layer reports anything left alive.
