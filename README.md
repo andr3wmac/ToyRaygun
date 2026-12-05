@@ -49,4 +49,4 @@ ToyRaygun [--backend <name>] [--output <file.png>] [--frames <count>]
 ![Toy Raygun Vulkan](img/screenshot_linux_vulkan.png?raw=true "Toy Raygun Vuklan")
 
 ## Metal (OSX)
-![Toy Raygun Metal](img/screenshot_metal.png?raw=true "Toy Raygun Metal")
+![Toy Raygun Metal](img/screenshot_osx_metal.png?raw=true "Toy Raygun Metal")

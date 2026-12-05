@@ -15,20 +15,39 @@ using namespace toyraygun;
 bool MetalShader::compile(ShaderType type)
 {
     Engine* engine = Engine::instance();
+    const bool headless = engine->isHeadless();
     
-    CAMetalLayer* swapchain = (__bridge CAMetalLayer *)SDL_RenderGetMetalLayer(engine->getRenderer());
-    const id<MTLDevice> _device = swapchain.device;
+    id<MTLDevice> device = nil;
+    if (headless)
+    {
+        device = MTLCreateSystemDefaultDevice();
+    }
+    else
+    {
+        CAMetalLayer* swapchain = (__bridge CAMetalLayer *)SDL_RenderGetMetalLayer(engine->getRenderer());
+        device = swapchain.device;
+    }
+    if (!device)
+    {
+        NSLog(@"No Metal device available.");
+        return false;
+    }
     
     MTLCompileOptions* compileOptions = [MTLCompileOptions new];
     compileOptions.languageVersion = MTLLanguageVersion1_1;
-    NSError* compileError;
+    NSError* compileError = nil;
     
-    m_compiledLibrary = [_device newLibraryWithSource:[NSString stringWithCString:getSourceText().c_str()
+    m_compiledLibrary = [device newLibraryWithSource:[NSString stringWithCString:getSourceText().c_str()
                                                     encoding:[NSString defaultCStringEncoding]]
                                                     options:compileOptions
                                                     error:&compileError];
-                            
-    if (compileError != nil)
+    [compileOptions release];
+    if (headless)
+    {
+        [device release];
+    }
+
+    if (!m_compiledLibrary)
     {
         NSLog(@" Shader Compile Error => %@ ", [compileError userInfo] );
         m_compiledLibrary = nullptr;

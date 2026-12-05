@@ -41,7 +41,7 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
                        parentRenderer:(toyraygun::MetalRenderer*)parent;
 - (void)resize:(CGSize)size;
 
-- (void)render:(nonnull id<CAMetalDrawable>)surface;
+- (void)render:(nullable id<CAMetalDrawable>)surface capture:(nullable std::vector<uint8_t>*)capture;
 
 @end
 
@@ -95,12 +95,44 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     if (self)
     {
         _parent = parent;
-        _device = device;
+        _device = [device retain];
         
         NSLog(@"Metal device: %@", _device.name);
     }
 
     return self;
+}
+
+- (void)dealloc
+{
+    [_copyPipeline release];
+    [_accumulatePipeline release];
+    [_shadowPipeline release];
+    [_shadePipeline release];
+    [_rayPipeline release];
+    [_accelerationStructure release];
+    [_intersector release];
+    [_vertexPositionBuffer release];
+    [_indexBuffer release];
+    [_vertexNormalBuffer release];
+    [_vertexColorBuffer release];
+    [_rayBuffer release];
+    [_shadowRayBuffer release];
+    [_intersectionBuffer release];
+    [_uniformBuffer release];
+    [_triangleMaskBuffer release];
+    [_renderTargets[0] release];
+    [_renderTargets[1] release];
+    [_accumulationTargets[0] release];
+    [_accumulationTargets[1] release];
+    [_randomTexture release];
+    [_queue release];
+    [_device release];
+    if (_sem)
+    {
+        dispatch_release(_sem);
+    }
+    [super dealloc];
 }
 
 - (void)createPipelines
@@ -370,7 +402,22 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     _uniformBufferIndex = (_uniformBufferIndex + 1) % maxFramesInFlight;
 }
 
-- (void)render:(nonnull id<CAMetalDrawable>)surface
+- (void)encodePostProcessing:(id<MTLCommandBuffer>)commandBuffer target:(id<MTLTexture>)target
+{
+    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = target;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+
+    id<MTLRenderCommandEncoder> encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:_copyPipeline];
+    [encoder setFragmentTexture:_accumulationTargets[0] atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+    [encoder endEncoding];
+}
+
+- (void)render:(nullable id<CAMetalDrawable>)surface capture:(nullable std::vector<uint8_t>*)capture
 {
     // We are using the uniform buffer to stream uniform data to the GPU, so we need to wait until the oldest
     // GPU frame has completed before we can reuse that space in the buffer.
@@ -514,40 +561,48 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     
     std::swap(_accumulationTargets[0], _accumulationTargets[1]);
 
-    // Copy the resulting image into our view using the graphics pipeline since we can't write directly to
-    // it with a compute kernel. We need to delay getting the current render pass descriptor as long as
-    // possible to avoid stalling until the GPU/compositor release a drawable. The render pass descriptor
-    // may be nil if the window has moved off screen.
-    //MTLRenderPassDescriptor* renderPassDescriptor = view.currentRenderPassDescriptor;
-    
-    MTLClearColor color = MTLClearColorMake(0, 0, 0, 1);
-    
-    MTLRenderPassDescriptor* renderPassDescriptor = [MTLRenderPassDescriptor renderPassDescriptor];
-    renderPassDescriptor.colorAttachments[0].clearColor = color;
-    renderPassDescriptor.colorAttachments[0].loadAction  = MTLLoadActionClear;
-    renderPassDescriptor.colorAttachments[0].storeAction = MTLStoreActionStore;
-    renderPassDescriptor.colorAttachments[0].texture = surface.texture;
-
-    if (renderPassDescriptor != nil) {
-        // Create a render encoder
-        id <MTLRenderCommandEncoder> renderEncoder =
-        [commandBuffer renderCommandEncoderWithDescriptor:renderPassDescriptor];
-
-        [renderEncoder setRenderPipelineState:_copyPipeline];
-        
-        [renderEncoder setFragmentTexture:_accumulationTargets[0] atIndex:0];
-
-        // Draw a quad which fills the screen
-        [renderEncoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
-
-        [renderEncoder endEncoding];
-
-        // Present the drawable to the screen
+    if (surface)
+    {
+        [self encodePostProcessing:commandBuffer target:surface.texture];
         [commandBuffer presentDrawable:surface];
     }
 
-    // Finally, commit the command buffer so that the GPU can start executing
+    id<MTLTexture> captureTexture = nil;
+    if (capture)
+    {
+        capture->clear();
+        MTLTextureDescriptor* descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                              width:width height:height mipmapped:NO];
+        descriptor.storageMode = MTLStorageModeShared;
+        descriptor.usage = MTLTextureUsageRenderTarget;
+        captureTexture = [_device newTextureWithDescriptor:descriptor];
+        if (captureTexture)
+        {
+            [self encodePostProcessing:commandBuffer target:captureTexture];
+        }
+    }
+
     [commandBuffer commit];
+
+    if (captureTexture)
+    {
+        [commandBuffer waitUntilCompleted];
+        if (commandBuffer.status == MTLCommandBufferStatusCompleted)
+        {
+            capture->resize(width * height * 4);
+            [captureTexture getBytes:capture->data() bytesPerRow:width * 4
+                          fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0];
+            for (size_t i = 0; i < capture->size(); i += 4)
+            {
+                std::swap((*capture)[i], (*capture)[i + 2]);
+            }
+        }
+        else
+        {
+            NSLog(@"Metal capture failed: %@", commandBuffer.error);
+        }
+        [captureTexture release];
+    }
 }
 
 @end
@@ -560,11 +615,21 @@ bool MetalRenderer::init()
     
     Engine* engine = Engine::instance();
     
-    CAMetalLayer* swapchain = (__bridge CAMetalLayer *)SDL_RenderGetMetalLayer(engine->getRenderer());
-    const id<MTLDevice> gpu = swapchain.device;
+    const bool headless = engine->isHeadless();
+    CAMetalLayer* swapchain = headless ? nil :
+        (__bridge CAMetalLayer *)SDL_RenderGetMetalLayer(engine->getRenderer());
+    const id<MTLDevice> gpu = headless ? MTLCreateSystemDefaultDevice() : swapchain.device;
+    if (!gpu)
+    {
+        return false;
+    }
     
     _MetalRenderer* renderer = [[_MetalRenderer alloc] initWithDevice: gpu
                                 parentRenderer:this];
+    if (headless)
+    {
+        [gpu release];
+    }
     [renderer resize: CGSizeMake(engine->getWidth(), engine->getHeight())];
     
     _swapchain = swapchain;
@@ -575,7 +640,9 @@ bool MetalRenderer::init()
 
 void MetalRenderer::destroy()
 {
-
+    [(_MetalRenderer*)_renderer release];
+    _renderer = nullptr;
+    _swapchain = nullptr;
 }
 
 void MetalRenderer::loadScene(Scene *scene)
@@ -592,7 +659,19 @@ void MetalRenderer::renderFrame()
     @autoreleasepool
     {
         id<CAMetalDrawable> surface = [swapchain nextDrawable];
-        [renderer render: surface];
+        [renderer render:surface capture:m_captureRequested ? &m_capturedPixels : nullptr];
+        m_captureRequested = false;
     }
 }
 
+bool MetalRenderer::readCapture(std::vector<uint8_t>& rgbaOut)
+{
+    if (m_capturedPixels.empty())
+    {
+        return false;
+    }
+
+    rgbaOut = std::move(m_capturedPixels);
+    m_capturedPixels.clear();
+    return true;
+}

@@ -116,10 +116,10 @@ bool Engine::isHeadlessSupported(RenderBackend backend)
     switch (backend)
     {
         case RenderBackend::D3D12:
+        case RenderBackend::Metal:
         case RenderBackend::Vulkan:
             return true;
 
-        // Metal currently gets its device and drawable through the SDL window's CAMetalLayer.
         default:
             return false;
     }

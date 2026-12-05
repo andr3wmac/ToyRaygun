@@ -16,7 +16,7 @@ solution "ToyRaygun"
 
     filter "system:macosx"
         architecture "ARM64"
-        systemversion "11.0.0"
+        systemversion "15.0"
 
     filter "configurations:Release*"
         defines { "NDEBUG" }
@@ -165,7 +165,7 @@ project "ToyRaygun"
         }
 
         links { 
-            "bxRelease",
+            "bx%{cfg.buildcfg}",
 
             "Metal.framework",
             "MetalPerformanceShaders.framework",

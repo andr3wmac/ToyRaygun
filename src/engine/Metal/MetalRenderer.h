@@ -15,14 +15,16 @@ namespace toyraygun
     protected:
         void* _swapchain;
         void* _renderer;
+        std::vector<uint8_t> m_capturedPixels;
         
     public:
-        bool init();
-        void destroy();
+        bool init() override;
+        void destroy() override;
         
-        void loadScene(Scene* scene);
+        void loadScene(Scene* scene) override;
         
-        void renderFrame();
+        void renderFrame() override;
+        bool readCapture(std::vector<uint8_t>& rgbaOut) override;
     };
 }
 
