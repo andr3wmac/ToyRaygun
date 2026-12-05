@@ -5,9 +5,10 @@
 
 #include "shaders/common.h"
 
-Texture2D g_texture : register(t0);
-SamplerState g_sampler : register(s0);
-ConstantBuffer<Uniforms> g_uniforms : register(b0);
+// register() is used by D3D12, [[vk::binding(binding, set)]] by Vulkan (D3D12 ignores it).
+[[vk::binding(0, 0)]] Texture2D g_texture : register(t0);
+[[vk::binding(1, 0)]] SamplerState g_sampler : register(s0);
+[[vk::binding(2, 0)]] ConstantBuffer<Uniforms> g_uniforms : register(b0);
 
 struct PSInput
 {

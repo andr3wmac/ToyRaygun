@@ -18,15 +18,18 @@ struct Vertex
     float3 color;
 };
 
-RaytracingAccelerationStructure Scene : register(t0);
-RWTexture2D<float4> RenderTarget : register(u0);
-RWTexture2D<uint> RandomTexture : register(u2);
+// register() is used by D3D12, [[vk::binding(binding, set)]] by Vulkan (D3D12 ignores it).
+// Vulkan has a single binding namespace per descriptor set, unlike D3D12's separate t/u/b/s
+// registers, so each resource needs its own binding number.
+[[vk::binding(0, 0)]] RaytracingAccelerationStructure Scene : register(t0);
+[[vk::binding(1, 0)]] RWTexture2D<float4> RenderTarget : register(u0);
+[[vk::binding(2, 0)]] RWTexture2D<uint> RandomTexture : register(u2);
 
-ByteAddressBuffer Indices : register(t3);
-StructuredBuffer<Vertex> Vertices : register(t4);
-StructuredBuffer<uint> MaterialIDs : register(t5);
+[[vk::binding(3, 0)]] ByteAddressBuffer Indices : register(t3);
+[[vk::binding(4, 0)]] StructuredBuffer<Vertex> Vertices : register(t4);
+[[vk::binding(5, 0)]] StructuredBuffer<uint> MaterialIDs : register(t5);
 
-ConstantBuffer<Uniforms> uniforms : register(b0);
+[[vk::binding(6, 0)]] ConstantBuffer<Uniforms> uniforms : register(b0);
 
 // Load the three 32 bit indices of a triangle from a byte addressed buffer.
 uint3 LoadTriangleIndices(uint triangleIndex)

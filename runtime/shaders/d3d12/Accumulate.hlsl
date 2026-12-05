@@ -5,10 +5,11 @@
 
 #include "shaders/common.h"
 
-RWTexture2D<float4> InputTexture : register(u0);
-RWTexture2D<float4> AccumulateTexture : register(u1);
+// register() is used by D3D12, [[vk::binding(binding, set)]] by Vulkan (D3D12 ignores it).
+[[vk::binding(0, 0)]] RWTexture2D<float4> InputTexture : register(u0);
+[[vk::binding(1, 0)]] RWTexture2D<float4> AccumulateTexture : register(u1);
 
-ConstantBuffer<Uniforms> uniforms : register(b0);
+[[vk::binding(2, 0)]] ConstantBuffer<Uniforms> uniforms : register(b0);
 
 // Accumulates the current frame's image with a running average of all previous frames to
 // reduce noise over time.

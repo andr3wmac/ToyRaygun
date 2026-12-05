@@ -1,0 +1,167 @@
+/*
+ * Toy Raygun
+ * MIT License: https://github.com/andr3wmac/ToyRaygun/LICENSE
+ */
+
+#ifndef VULKAN_DEVICE_HEADER_GUARD
+#define VULKAN_DEVICE_HEADER_GUARD
+
+#include <volk.h>
+#include <vk_mem_alloc.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct SDL_Window;
+
+namespace toyraygun
+{
+    // Owns the core Vulkan objects: instance, physical/logical device, queue, memory allocator,
+    // per-frame command buffers and the render targets. This is the Vulkan counterpart of
+    // D3D12Device. With a window the render targets are swapchain images, headless they're
+    // offscreen images.
+    class VulkanDevice
+    {
+    public:
+        static const uint32_t kMaxFramesInFlight = 3;
+
+        // The stage at which a frame's commands first touch the render target. With a window,
+        // the submission waits here for the swapchain image to be acquired, so the renderer's
+        // first barrier on the render target must use this as its source stage.
+        // TODO: becomes COLOR_ATTACHMENT_OUTPUT once post-processing renders into the target.
+        static const VkPipelineStageFlags2 kRenderTargetFirstUseStage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+
+        struct Image
+        {
+            VkImage image = VK_NULL_HANDLE;
+            VkImageView view = VK_NULL_HANDLE; // Null for images only used as copy sources/destinations.
+            VmaAllocation allocation = nullptr; // Null for swapchain images, which the swapchain owns.
+            VkFormat format = VK_FORMAT_UNDEFINED;
+            uint32_t width = 0;
+            uint32_t height = 0;
+        };
+
+        struct Buffer
+        {
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VmaAllocation allocation = nullptr;
+            VkDeviceSize size = 0;
+            void* mappedData = nullptr; // Only for buffers created with VMA_ALLOCATION_CREATE_MAPPED_BIT.
+        };
+
+        VulkanDevice();
+
+        // window may be null to render headless.
+        bool init(SDL_Window* window, uint32_t width, uint32_t height, bool enableValidation);
+        void destroy();
+        bool isHeadless() const { return m_window == nullptr; }
+
+        // Frame loop.
+        // beginFrame() waits until this frame slot's previous submission has finished, acquires a
+        // swapchain image when windowed, and returns the frame's command buffer in the recording
+        // state. It returns VK_NULL_HANDLE if the frame should be skipped (e.g. window minimized).
+        VkCommandBuffer beginFrame();
+        // endFrame() submits the frame and presents it when windowed. The render target's current
+        // layout and its last access are needed to transition it for presentation.
+        void endFrame(VkImageLayout renderTargetLayout, VkPipelineStageFlags2 lastStage, VkAccessFlags2 lastAccess);
+        void waitIdle();
+
+        // One-off command submission, e.g. for uploads. endImmediate() blocks until the GPU is done.
+        VkCommandBuffer beginImmediate();
+        bool endImmediate();
+
+        // Resource helpers backed by VMA.
+        bool createImage(Image& image, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage, const char* name);
+        void destroyImage(Image& image);
+        bool createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags allocationFlags, const char* name);
+        void destroyBuffer(Buffer& buffer);
+
+        // Names objects for validation messages and GPU debuggers (no-op without validation).
+        void setObjectName(VkObjectType type, uint64_t handle, const char* name);
+
+        // Accessors
+        VkInstance getInstance() const { return m_instance; }
+        VkPhysicalDevice getPhysicalDevice() const { return m_physicalDevice; }
+        VkDevice getDevice() const { return m_device; }
+        VkQueue getQueue() const { return m_queue; }
+        VmaAllocator getAllocator() const { return m_allocator; }
+        uint32_t getFrameSlot() const { return m_frameSlot; }
+        Image& getRenderTarget() { return isHeadless() ? m_renderTargets[m_frameSlot] : m_swapchainImages[m_swapchainImageIndex]; }
+        VkFormat getRenderTargetFormat() const { return m_renderTargetFormat; }
+        const VkPhysicalDeviceRayTracingPipelinePropertiesKHR& getRayTracingProperties() const { return m_rayTracingProperties; }
+        const VkPhysicalDeviceAccelerationStructurePropertiesKHR& getAccelerationStructureProperties() const { return m_accelerationStructureProperties; }
+
+    private:
+        bool createInstance(bool enableValidation);
+        bool createSurface();
+        bool selectPhysicalDevice();
+        bool checkPhysicalDevice(VkPhysicalDevice physicalDevice, uint32_t& queueFamilyOut, std::string& reasonOut);
+        bool createDevice();
+        bool createAllocator();
+        bool createFrameResources();
+        bool createRenderTargets();
+
+        // Swapchain. createSwapchain() also recreates it, e.g. when it's out of date. It returns
+        // false without an error if the window currently has no area (minimized).
+        bool createSwapchain();
+        void destroySwapchainImages();
+
+        static VKAPI_ATTR VkBool32 VKAPI_CALL debugMessageCallback(
+            VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+            VkDebugUtilsMessageTypeFlagsEXT types,
+            const VkDebugUtilsMessengerCallbackDataEXT* callbackData,
+            void* userData);
+
+        // Core objects
+        SDL_Window* m_window;
+        VkInstance m_instance;
+        VkDebugUtilsMessengerEXT m_debugMessenger;
+        bool m_debugUtilsEnabled;
+        VkSurfaceKHR m_surface;
+        VkPhysicalDevice m_physicalDevice;
+        VkDevice m_device;
+        uint32_t m_queueFamily;
+        VkQueue m_queue;
+        VmaAllocator m_allocator;
+        std::vector<const char*> m_deviceExtensions;
+
+        VkPhysicalDeviceRayTracingPipelinePropertiesKHR m_rayTracingProperties;
+        VkPhysicalDeviceAccelerationStructurePropertiesKHR m_accelerationStructureProperties;
+
+        // Per frame in flight
+        VkCommandPool m_commandPool;
+        VkCommandBuffer m_commandBuffers[kMaxFramesInFlight];
+        VkFence m_frameFences[kMaxFramesInFlight];
+        VkSemaphore m_imageAcquiredSemaphores[kMaxFramesInFlight];
+        uint32_t m_frameSlot;
+
+        // Immediate submission
+        VkCommandPool m_immediateCommandPool;
+        VkCommandBuffer m_immediateCommandBuffer;
+        VkFence m_immediateFence;
+
+        // Render targets
+        uint32_t m_width;
+        uint32_t m_height;
+        VkFormat m_renderTargetFormat;
+        Image m_renderTargets[kMaxFramesInFlight]; // Headless only.
+
+        // Swapchain (windowed only)
+        VkSwapchainKHR m_swapchain;
+        VkPresentModeKHR m_presentMode;
+        std::vector<Image> m_swapchainImages;
+        // Signaled when rendering to a swapchain image finishes, presentation waits on it. One per
+        // image rather than per frame slot: presentation has no completion signal, so a semaphore
+        // is only known to be free again once its image is re-acquired.
+        std::vector<VkSemaphore> m_renderFinishedSemaphores;
+        uint32_t m_swapchainImageIndex;
+        bool m_swapchainDirty;
+
+        // Validation message counts, reported on destroy.
+        uint32_t m_validationErrors;
+        uint32_t m_validationWarnings;
+    };
+}
+
+#endif // VULKAN_DEVICE_HEADER_GUARD

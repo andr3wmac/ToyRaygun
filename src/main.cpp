@@ -165,6 +165,12 @@ int main (int argc, char *args[])
     }
 
     Renderer* renderer = Engine::createRenderer();
+    if (renderer == nullptr)
+    {
+        std::cout << "No renderer implemented for backend '" << Engine::getBackendName(backend) << "' yet." << std::endl;
+        return -1;
+    }
+
     if (!renderer->init())
     {
         std::cout << "Renderer failed to initialize." << std::endl;
@@ -212,6 +218,10 @@ int main (int argc, char *args[])
         std::cout << "Wrote " << outputPath << " (" << renderer->getWidth() << "x" << renderer->getHeight()
                   << ", " << frameCount << " frames)" << std::endl;
     }
+
+    // Release GPU resources before exit. Vulkan's validation layer reports anything left alive.
+    renderer->destroy();
+    engine->destroy();
 
     return 0;
 }

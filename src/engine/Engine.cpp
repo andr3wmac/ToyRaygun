@@ -18,6 +18,11 @@ using namespace toyraygun;
 #include "engine/Metal/MetalRenderer.h"
 #endif
 
+#ifdef TOYRAYGUN_BACKEND_VULKAN
+#include "engine/Vulkan/VulkanShader.h"
+#include "engine/Vulkan/VulkanRenderer.h"
+#endif
+
 #ifdef PLATFORM_WINDOWS
 #include <shlobj.h>
 #endif
@@ -111,6 +116,7 @@ bool Engine::isHeadlessSupported(RenderBackend backend)
     switch (backend)
     {
         case RenderBackend::D3D12:
+        case RenderBackend::Vulkan:
             return true;
 
         // Metal currently gets its device and drawable through the SDL window's CAMetalLayer.
@@ -131,6 +137,10 @@ Shader* Engine::createShader()
         case RenderBackend::Metal:
             return new MetalShader();
 #endif
+#ifdef TOYRAYGUN_BACKEND_VULKAN
+        case RenderBackend::Vulkan:
+            return new VulkanShader();
+#endif
         default:
             return nullptr;
     }
@@ -147,6 +157,10 @@ Renderer* Engine::createRenderer()
 #ifdef TOYRAYGUN_BACKEND_METAL
         case RenderBackend::Metal:
             return new MetalRenderer();
+#endif
+#ifdef TOYRAYGUN_BACKEND_VULKAN
+        case RenderBackend::Vulkan:
+            return new VulkanRenderer();
 #endif
         default:
             return nullptr;

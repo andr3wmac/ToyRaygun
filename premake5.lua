@@ -76,10 +76,34 @@ project "ToyRaygun"
     -- Rendering backends compiled into the build. More than one can be enabled per
     -- platform, the backend used is selected at runtime with --backend <name>.
     filter "system:windows"
-        defines { "TOYRAYGUN_BACKEND_D3D12" }
+        defines { "TOYRAYGUN_BACKEND_D3D12", "TOYRAYGUN_BACKEND_VULKAN" }
 
     filter "system:macosx"
         defines { "TOYRAYGUN_BACKEND_METAL" }
+
+    -- HLSL compiled with DXC, shared by the D3D12 (DXIL) and Vulkan (SPIR-V) backends.
+    filter "system:windows"
+        files {
+            path.join(SRC_DIR, "engine/DXC/**.cpp"),
+            path.join(SRC_DIR, "engine/DXC/**.h")
+        }
+
+    -- Vulkan: headers, volk (function loader) and VMA (memory allocator) are vendored in lib/.
+    -- Vulkan functions are loaded at runtime by volk, so nothing links against the Vulkan loader.
+    filter "system:windows"
+        defines { "VK_NO_PROTOTYPES" }
+
+        addExternalIncludeDirs {
+            path.join(LIB_DIR, "Vulkan-Headers/include/"),
+            path.join(LIB_DIR, "volk/"),
+            path.join(LIB_DIR, "VulkanMemoryAllocator/include/")
+        }
+
+        files {
+            path.join(SRC_DIR, "engine/Vulkan/**.cpp"),
+            path.join(SRC_DIR, "engine/Vulkan/**.h"),
+            path.join(LIB_DIR, "volk/volk.c")
+        }
 
     filter "system:windows"
         exceptionhandling "On"
