@@ -1,12 +1,13 @@
 /*
- * Copyright 2010-2021 Branimir Karadzic. All rights reserved.
- * License: https://github.com/bkaradzic/bx#license-bsd-2-clause
+ * Copyright 2010-2026 Branimir Karadzic. All rights reserved.
+ * License: https://github.com/bkaradzic/bx/blob/master/LICENSE
  */
 
 #ifndef BX_SPSCQUEUE_H_HEADER_GUARD
 #define BX_SPSCQUEUE_H_HEADER_GUARD
 
 #include "allocator.h"
+#include "blk.h"
 #include "cpu.h"
 #include "semaphore.h"
 
@@ -16,11 +17,17 @@ namespace bx
 	class SpScUnboundedQueue
 	{
 		BX_CLASS(SpScUnboundedQueue
+			, NO_DEFAULT_CTOR
 			, NO_COPY
-			, NO_ASSIGNMENT
 			);
 
 	public:
+		/// Constructs empty queue.
+		///
+		/// @param[in] _allocator Allocator for queue nodes, must be CPU accessible and thread safe.
+		///
+		SpScUnboundedQueue(AllocatorHandle _allocator);
+
 		///
 		SpScUnboundedQueue(AllocatorI* _allocator);
 
@@ -46,7 +53,7 @@ namespace bx
 			Node* m_next;
 		};
 
-		AllocatorI* m_allocator;
+		AllocatorHandle m_allocatorHandle;
 		Node* m_first;
 		Node* m_divider;
 		Node* m_last;
@@ -57,11 +64,17 @@ namespace bx
 	class SpScUnboundedQueueT
 	{
 		BX_CLASS(SpScUnboundedQueueT
+			, NO_DEFAULT_CTOR
 			, NO_COPY
-			, NO_ASSIGNMENT
 			);
 
 	public:
+		/// Constructs empty queue.
+		///
+		/// @param[in] _allocator Allocator for queue nodes, must be CPU accessible and thread safe.
+		///
+		SpScUnboundedQueueT(AllocatorHandle _allocator);
+
 		///
 		SpScUnboundedQueueT(AllocatorI* _allocator);
 
@@ -86,11 +99,17 @@ namespace bx
 	class SpScBlockingUnboundedQueue
 	{
 		BX_CLASS(SpScBlockingUnboundedQueue
+			, NO_DEFAULT_CTOR
 			, NO_COPY
-			, NO_ASSIGNMENT
 			);
 
 	public:
+		/// Constructs empty queue.
+		///
+		/// @param[in] _allocator Allocator for queue nodes, must be CPU accessible and thread safe.
+		///
+		SpScBlockingUnboundedQueue(AllocatorHandle _allocator);
+
 		///
 		SpScBlockingUnboundedQueue(AllocatorI* _allocator);
 
@@ -116,11 +135,17 @@ namespace bx
 	class SpScBlockingUnboundedQueueT
 	{
 		BX_CLASS(SpScBlockingUnboundedQueueT
+			, NO_DEFAULT_CTOR
 			, NO_COPY
-			, NO_ASSIGNMENT
 			);
 
 	public:
+		/// Constructs empty queue.
+		///
+		/// @param[in] _allocator Allocator for queue nodes, must be CPU accessible and thread safe.
+		///
+		SpScBlockingUnboundedQueueT(AllocatorHandle _allocator);
+
 		///
 		SpScBlockingUnboundedQueueT(AllocatorI* _allocator);
 

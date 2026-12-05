@@ -1,18 +1,18 @@
 /*
- * Copyright 2010-2021 Branimir Karadzic. All rights reserved.
- * License: https://github.com/bkaradzic/bx#license-bsd-2-clause
+ * Copyright 2010-2026 Branimir Karadzic. All rights reserved.
+ * License: https://github.com/bkaradzic/bx/blob/master/LICENSE
  */
 
 #ifndef BX_READERWRITER_H_HEADER_GUARD
 #define BX_READERWRITER_H_HEADER_GUARD
 
 #include "allocator.h"
+#include "blk.h"
 #include "endian.h"
 #include "error.h"
 #include "filepath.h"
 #include "math.h"
 #include "string.h"
-#include "uint32_t.h"
 
 namespace bx
 {
@@ -156,6 +156,12 @@ namespace bx
 	class MemoryBlock : public MemoryBlockI
 	{
 	public:
+		/// Constructs empty memory block.
+		///
+		/// @param[in] _allocator Allocator, must be CPU accessible.
+		///
+		MemoryBlock(AllocatorHandle _allocator);
+
 		///
 		MemoryBlock(AllocatorI* _allocator);
 
@@ -169,12 +175,11 @@ namespace bx
 		virtual uint32_t getSize() override;
 
 	private:
-		AllocatorI* m_allocator;
-		void*       m_data;
-		uint32_t    m_size;
+		Blk      m_blk;
+		uint32_t m_size;
 	};
 
-	/// Sizer writer. Dummy writter that only counts number of bytes written into it.
+	/// Sizer writer. Dummy writer that only counts number of bytes written into it.
 	class SizerWriter : public WriterSeekerI
 	{
 	public:
@@ -264,6 +269,40 @@ namespace bx
 		StaticMemoryBlock m_smb;
 	};
 
+	/// Error context: text and call stack attached to an error.
+	class ErrorContext : public WriterI
+	{
+		BX_CLASS(ErrorContext
+			, NO_DEFAULT_CTOR
+			, NO_COPY
+			);
+
+	public:
+		/// Sets the error, reserves `_size` bytes of text, and captures the call stack skipping
+		/// `_skip` frames. Does nothing when `_err` is NULL or already set.
+		ErrorContext(
+			  Error* _err
+			, ErrorResult _result
+			, const StringLiteral& _msg
+			, int32_t _size
+			, uint32_t _skip = 1
+			, const Location& _location = Location::current()
+			);
+
+		/// Attaches the context to the error.
+		virtual ~ErrorContext();
+
+		///
+		virtual int32_t write(const void* _data, int32_t _size, Error* _err) override;
+
+	private:
+		Error*   m_err;
+		char*    m_text;
+		int32_t  m_max;
+		int32_t  m_len;
+		uint32_t m_start;
+	};
+
 	/// Read data.
 	int32_t read(ReaderI* _reader, void* _data, int32_t _size, Error* _err);
 
@@ -271,8 +310,8 @@ namespace bx
 	template<typename Ty>
 	int32_t read(ReaderI* _reader, Ty& _value, Error* _err);
 
-	/// Read value and converts it to host endianess. _fromLittleEndian specifies
-	/// underlying stream endianess.
+	/// Read value and converts it to host endianness. _fromLittleEndian specifies
+	/// underlying stream endianness.
 	template<typename Ty>
 	int32_t readHE(ReaderI* _reader, Ty& _value, bool _fromLittleEndian, Error* _err);
 
@@ -282,7 +321,12 @@ namespace bx
 	/// Write C string.
 	int32_t write(WriterI* _writer, const char* _str, Error* _err);
 
-	/// Write string view.
+	///
+	template<typename Ty>
+	inline int32_t write(WriterI* _writer, const Ty& _value, Error* _err);
+
+	///
+	template<>
 	int32_t write(WriterI* _writer, const StringView& _str, Error* _err);
 
 	/// Write formatted string.
@@ -308,6 +352,9 @@ namespace bx
 	/// Write value as big endian.
 	template<typename Ty>
 	int32_t writeBE(WriterI* _writer, const Ty& _value, Error* _err);
+
+	/// Write error context, and optionally its call stack.
+	int32_t write(WriterI* _writer, const Error& _error, bool _callstack, Error* _err);
 
 	/// Skip _offset bytes forward.
 	int64_t skip(SeekerI* _seeker, int64_t _offset);

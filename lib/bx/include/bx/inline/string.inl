@@ -1,6 +1,6 @@
 /*
- * Copyright 2010-2021 Branimir Karadzic. All rights reserved.
- * License: https://github.com/bkaradzic/bx#license-bsd-2-clause
+ * Copyright 2010-2026 Branimir Karadzic. All rights reserved.
+ * License: https://github.com/bkaradzic/bx/blob/master/LICENSE
  */
 
 #ifndef BX_STRING_H_HEADER_GUARD
@@ -13,263 +13,421 @@
 
 namespace bx
 {
-	template <typename Ty>
-	inline void stringPrintfVargs(Ty& _out, const char* _format, va_list _argList)
+	namespace internal
 	{
-		char temp[2048];
+		const char* strFind(const char* _str, int32_t _len, char _ch);
 
-		char* out = temp;
-		int32_t len = vsnprintf(out, sizeof(temp), _format, _argList);
-		if (int32_t(sizeof(temp) ) < len)
-		{
-			out = (char*)alloca(len);
-			len = vsnprintf(out, len, _format, _argList);
-		}
-		_out.append(out, out+len);
+		const char* strRFind(const char* _str, int32_t _len, char _ch);
+
+		const char* strFind(const char* _str, int32_t _len, const char* _find, int32_t _findLen);
+
+		const char* strFindI(const char* _str, int32_t _len, const char* _find, int32_t _findLen);
+
+	} // namespace internal
+
+	inline constexpr StringLiteral::StringLiteral()
+		: m_ptr("")
+		, m_len(0)
+	{
 	}
 
-	template <typename Ty>
-	inline void stringPrintf(Ty& _out, const char* _format, ...)
+	inline constexpr StringLiteral::StringLiteral(const char* _ptr, int32_t _len)
+		: m_ptr(_ptr)
+		, m_len(_len)
 	{
-		va_list argList;
-		va_start(argList, _format);
-		stringPrintfVargs(_out, _format, argList);
-		va_end(argList);
 	}
 
-	template <typename Ty>
-	inline Ty replaceAll(const Ty& _str, const char* _from, const char* _to)
+	template<int32_t SizeT>
+	inline constexpr StringLiteral::StringLiteral(const char (&_str)[SizeT])
+		: m_ptr(_str)
+		, m_len(SizeT - 1)
 	{
-		Ty str = _str;
-		typename Ty::size_type startPos = 0;
-		const typename Ty::size_type fromLen = strLen(_from);
-		const typename Ty::size_type toLen   = strLen(_to);
-		while ( (startPos = str.find(_from, startPos) ) != Ty::npos)
-		{
-			str.replace(startPos, fromLen, _to);
-			startPos += toLen;
-		}
-
-		return str;
+		BX_ASSERT('\0' == m_ptr[SizeT - 1], "Must be 0 terminated.");
 	}
 
-	inline StringView::StringView()
+	inline constexpr int32_t StringLiteral::getLength() const
 	{
-		clear();
+		return m_len;
 	}
 
-	inline StringView::StringView(const StringView& _rhs, int32_t _start, int32_t _len)
+	inline constexpr const char* StringLiteral::getCPtr() const
+	{
+		return m_ptr;
+	}
+
+	inline constexpr void StringLiteral::clear()
+	{
+		m_ptr = "";
+		m_len = 0;
+	}
+
+	inline constexpr bool StringLiteral::isEmpty() const
+	{
+		return 0 == m_len;
+	}
+
+	inline constexpr StringView::StringView()
+	{
+		m_ptr = "";
+		m_len = 0;
+	}
+
+	inline constexpr StringView::StringView(const StringLiteral& _str)
+		: m_ptr(_str.getCPtr() )
+		, m_len(_str.getLength() )
+		, m_0terminated(true)
+	{
+	}
+
+	inline constexpr StringView::StringView(const StringView& _rhs, int32_t _start, int32_t _len)
 	{
 		set(_rhs, _start, _len);
 	}
 
-	inline StringView& StringView::operator=(const char* _rhs)
+	inline constexpr StringView& StringView::operator=(const char* _rhs)
 	{
 		set(_rhs);
 		return *this;
 	}
 
-	inline StringView& StringView::operator=(const StringView& _rhs)
-	{
-		set(_rhs);
-		return *this;
-	}
-
-	inline StringView::StringView(char* _ptr)
+	inline constexpr StringView::StringView(const char* _ptr)
 	{
 		set(_ptr, INT32_MAX);
 	}
 
-	inline StringView::StringView(const char* _ptr)
-	{
-		set(_ptr, INT32_MAX);
-	}
-
-	inline StringView::StringView(char* _ptr, int32_t _len)
+	inline constexpr StringView::StringView(const char* _ptr, int32_t _len)
 	{
 		set(_ptr, _len);
 	}
 
-	inline StringView::StringView(const char* _ptr, int32_t _len)
-	{
-		set(_ptr, _len);
-	}
-
-	inline StringView::StringView(const char* _ptr, const char* _term)
+	inline constexpr StringView::StringView(const char* _ptr, const char* _term)
 	{
 		set(_ptr, _term);
 	}
 
-	template<typename Ty>
-	inline StringView::StringView(const Ty& _container)
-	{
-		set(_container);
-	}
-
-	inline void StringView::set(char* _ptr)
+	inline constexpr void StringView::set(const char* _ptr)
 	{
 		set(_ptr, INT32_MAX);
 	}
 
-	inline void StringView::set(const char* _ptr)
+	inline constexpr void StringView::set(const char* _ptr, int32_t _len)
 	{
-		set(_ptr, INT32_MAX);
+		const bool    isNull       = NULL == _ptr;
+		const bool    isTerminated = INT32_MAX == _len;
+		const int32_t len          = isTerminated && !isNull ? strLen(_ptr) : _len;
+
+		m_ptr         = isNull ? "" : _ptr;
+		m_len         = isNull ? 0  : len;
+		m_0terminated = isNull || isTerminated;
 	}
 
-	inline void StringView::set(const char* _ptr, int32_t _len)
-	{
-		clear();
-
-		if (NULL != _ptr)
-		{
-			m_len = INT32_MAX == _len ? strLen(_ptr) : _len;
-			m_ptr = _ptr;
-			m_0terminated = INT32_MAX == _len;
-		}
-	}
-
-	inline void StringView::set(const char* _ptr, const char* _term)
+	inline constexpr void StringView::set(const char* _ptr, const char* _term)
 	{
 		set(_ptr, int32_t(_term-_ptr) );
 	}
 
-	template<typename Ty>
-	inline void StringView::set(const Ty& _container)
+	inline constexpr void StringView::set(const StringView& _str)
 	{
-		set(_container.data(), int32_t(_container.length() ) );
+		set(_str, 0, INT32_MAX);
 	}
 
-	inline void StringView::set(const StringView& _str, int32_t _start, int32_t _len)
+	inline constexpr void StringView::set(const StringView& _str, int32_t _start, int32_t _len)
 	{
 		const int32_t start = min(_start, _str.m_len);
 		const int32_t len   = clamp(_str.m_len - start, 0, min(_len, _str.m_len) );
 		set(_str.m_ptr + start, len);
 	}
 
-	inline void StringView::clear()
+	inline constexpr void StringView::clear()
 	{
 		m_ptr = "";
 		m_len = 0;
 		m_0terminated = true;
 	}
 
-	inline const char* StringView::getPtr() const
+	inline constexpr const char* StringView::getPtr() const
 	{
 		return m_ptr;
 	}
 
-	inline const char* StringView::getTerm() const
+	inline constexpr const char* StringView::getTerm() const
 	{
 		return m_ptr + m_len;
 	}
 
-	inline bool StringView::isEmpty() const
+	inline constexpr bool StringView::isEmpty() const
 	{
 		return 0 == m_len;
 	}
 
-	inline int32_t StringView::getLength() const
+	inline constexpr int32_t StringView::getLength() const
 	{
 		return m_len;
 	}
 
-	inline bool StringView::is0Terminated() const
+	inline constexpr bool StringView::is0Terminated() const
 	{
 		return m_0terminated;
 	}
 
-	template<bx::AllocatorI** AllocatorT>
-	inline StringT<AllocatorT>::StringT()
-		: StringView()
-		, m_capacity(0)
+	inline BX_CONSTEXPR_FUNC bool isEqual(const StringView& _lhs, const StringView& _rhs, bool _caseSensitive)
 	{
-		clear();
-	}
+		const int32_t len = _lhs.getLength();
 
-	template<bx::AllocatorI** AllocatorT>
-	inline StringT<AllocatorT>::StringT(const StringT<AllocatorT>& _rhs)
-		: StringView()
-		, m_capacity(0)
-	{
-		set(_rhs);
-	}
-
-	template<bx::AllocatorI** AllocatorT>
-	inline StringT<AllocatorT>::StringT(const StringView& _rhs)
-		: StringView()
-		, m_capacity(0)
-	{
-		set(_rhs);
-	}
-
-	template<bx::AllocatorI** AllocatorT>
-	inline StringT<AllocatorT>::~StringT()
-	{
-		clear();
-	}
-
-	template<bx::AllocatorI** AllocatorT>
-	inline StringT<AllocatorT>& StringT<AllocatorT>::operator=(const StringT<AllocatorT>& _rhs)
-	{
-		set(_rhs);
-		return *this;
-	}
-
-	template<bx::AllocatorI** AllocatorT>
-	inline void StringT<AllocatorT>::set(const StringView& _str)
-	{
-		clear();
-		append(_str);
-	}
-
-	template<bx::AllocatorI** AllocatorT>
-	inline void StringT<AllocatorT>::append(const StringView& _str)
-	{
-		if (0 != _str.getLength() )
+		if (len != _rhs.getLength() )
 		{
-			const int32_t old = m_len;
-			const int32_t len = m_len + _str.getLength();
+			return false;
+		}
 
-			char* ptr = const_cast<char*>(m_ptr);
+		if (0 == len)
+		{
+			return true;
+		}
 
-			if (len+1 > m_capacity)
+		const char* lhs = _lhs.getPtr();
+		const char* rhs = _rhs.getPtr();
+
+		if constexpr (!isConstantEvaluated() )
+		{
+			// note: comparison of addresses of literals has unspecified value
+			if (lhs == rhs)
 			{
-				const int32_t capacity = alignUp(len+1, 256);
-				ptr = (char*)BX_REALLOC(*AllocatorT, 0 != m_capacity ? ptr : NULL, capacity);
+				return true;
+			}
+		}
 
-				*const_cast<char**>(&m_ptr) = ptr;
-				m_capacity = capacity;
+		if (_caseSensitive)
+		{
+			for (int32_t ii = 0; ii < len; ++ii)
+			{
+				if (lhs[ii] != rhs[ii])
+				{
+					return false;
+				}
 			}
 
-			m_len = len;
-			strCopy(ptr + old, len-old+1, _str);
+			return true;
 		}
-	}
 
-	template<bx::AllocatorI** AllocatorT>
-	inline void StringT<AllocatorT>::append(const char* _ptr, const char* _term)
-	{
-		append(StringView(_ptr, _term) );
-	}
-
-	template<bx::AllocatorI** AllocatorT>
-	inline void StringT<AllocatorT>::clear()
-	{
-		m_0terminated = true;
-
-		if (0 != m_capacity)
+		for (int32_t ii = 0; ii < len; ++ii)
 		{
-			BX_FREE(*AllocatorT, const_cast<char*>(m_ptr) );
+			const char lch = lhs[ii];
+			const char rch = rhs[ii];
+			const char ll  = 'A' <= lch && lch <= 'Z' ? char(lch + 0x20) : lch;
+			const char rl  = 'A' <= rch && rch <= 'Z' ? char(rch + 0x20) : rch;
 
-			StringView::clear();
-			m_capacity = 0;
+			if (ll != rl)
+			{
+				return false;
+			}
 		}
+
+		return true;
 	}
 
-	template<bx::AllocatorI** AllocatorT>
-	inline const char* StringT<AllocatorT>::getCPtr() const
+	inline constexpr bool operator==(const StringView& _lhs, const StringView& _rhs)
 	{
-		return getPtr();
+		return isEqual(_lhs, _rhs);
+	}
+
+	inline constexpr bool operator!=(const StringView& _lhs, const StringView& _rhs)
+	{
+		return !(_lhs == _rhs);
+	}
+
+	inline constexpr bool overlap(const StringView& _a, const StringView& _b)
+	{
+		return _a.getTerm() > _b.getPtr()
+			&& _b.getTerm() > _a.getPtr()
+			;
+	}
+
+	inline constexpr bool contain(const StringView& _a, const StringView& _b)
+	{
+		return _a.getPtr()  <= _b.getPtr()
+			&& _a.getTerm() >= _b.getTerm()
+			;
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr FixedStringT<MaxCapacityT>::FixedStringT()
+		: m_pod{ .storage = { '\0' }, .len = 0 }
+	{
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr FixedStringT<MaxCapacityT>::FixedStringT(const char* _str)
+		: FixedStringT<MaxCapacityT>()
+	{
+		set(_str);
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr FixedStringT<MaxCapacityT>::FixedStringT(const StringView& _str)
+		: FixedStringT<MaxCapacityT>()
+	{
+		set(_str);
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr void FixedStringT<MaxCapacityT>::set(const char* _str)
+	{
+		set(StringView(_str) );
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr void FixedStringT<MaxCapacityT>::set(const StringView& _str)
+	{
+		int32_t copied = strCopy(m_pod.storage, MaxCapacityT, _str);
+		m_pod.len = copied;
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr void FixedStringT<MaxCapacityT>::append(const StringView& _str)
+	{
+		m_pod.len += strCopy(&m_pod.storage[m_pod.len], MaxCapacityT-m_pod.len, _str);
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr void FixedStringT<MaxCapacityT>::clear()
+	{
+		m_pod.len = 0;
+		m_pod.storage[0] = '\0';
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr bool FixedStringT<MaxCapacityT>::isEmpty() const
+	{
+		return 0 == m_pod.len;
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr int32_t FixedStringT<MaxCapacityT>::getLength() const
+	{
+		return m_pod.len;
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr const char* FixedStringT<MaxCapacityT>::getCPtr() const
+	{
+		return m_pod.storage;
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline constexpr FixedStringT<MaxCapacityT>::operator StringView() const
+	{
+		return StringView(m_pod.storage, m_pod.len);
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline typename FixedStringT<MaxCapacityT>::Pod& FixedStringT<MaxCapacityT>::asPod()
+	{
+		return m_pod;
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isSpace(char _ch)
+	{
+		return ' '  == _ch // Space.
+			|| '\t' == _ch // Horizontal tab.
+			|| '\n' == _ch // Line feed / new line.
+			|| '\r' == _ch // Carriage return.
+			|| '\v' == _ch // Vertical tab.
+			|| '\f' == _ch // Form feed / new page.
+			;
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isSpaceHoriz(char _ch)
+	{
+		return false
+			|| ' ' == _ch
+			|| '\t' == _ch
+			|| '\r' == _ch
+			;
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isUpper(char _ch)
+	{
+		return isInRange(_ch, 'A', 'Z');
+	}
+
+	inline BX_CONSTEXPR_FUNC char toUpper(char _ch)
+	{
+		return _ch - (isLower(_ch) ? 0x20 : 0);
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isLower(char _ch)
+	{
+		return isInRange(_ch, 'a', 'z');
+	}
+
+	inline BX_CONSTEXPR_FUNC char toLower(char _ch)
+	{
+		return _ch + (isUpper(_ch) ? 0x20 : 0);
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isAlpha(char _ch)
+	{
+		return isLower(_ch) || isUpper(_ch);
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isNumeric(char _ch)
+	{
+		return isInRange(_ch, '0', '9');
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isAlphaNum(char _ch)
+	{
+		return false
+			|| isAlpha(_ch)
+			|| isNumeric(_ch)
+			;
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isHexNum(char _ch)
+	{
+		return false
+			|| isInRange(toLower(_ch), 'a', 'f')
+			|| isNumeric(_ch)
+			;
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isOctNum(char _ch)
+	{
+		return isInRange(_ch, '0', '7');
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isBinNum(char _ch)
+	{
+		return isInRange(_ch, '0', '1');
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isPrint(char _ch)
+	{
+		return isInRange(_ch, ' ', '~');
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isIdentStart(char _ch)
+	{
+		return false
+			|| isAlpha(_ch)
+			|| '_' == _ch
+			;
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isIdentChar(char _ch)
+	{
+		return false
+			|| isAlphaNum(_ch)
+			|| '_' == _ch
+			;
+	}
+
+	inline BX_CONSTEXPR_FUNC bool isPathSeparator(char _ch)
+	{
+		return false
+			|| '/'  == _ch
+			|| '\\' == _ch
+			;
 	}
 
 	inline StringView strSubstr(const StringView& _str, int32_t _start, int32_t _len)
@@ -277,43 +435,148 @@ namespace bx
 		return StringView(_str, _start, _len);
 	}
 
-	inline LineReader::LineReader(const bx::StringView& _str)
-		: m_str(_str)
+	inline constexpr int32_t strLen(const StringView& _str, int32_t _max)
 	{
-		reset();
+		return min(_str.getLength(), _max);
 	}
 
-	inline void LineReader::reset()
+	inline constexpr int32_t strLen(const char* _str, int32_t _max)
 	{
-		m_curr = m_str;
-		m_line = 0;
-	}
-
-	inline StringView LineReader::next()
-	{
-		if (m_curr.getPtr() != m_str.getTerm() )
+		if (NULL == _str)
 		{
-			++m_line;
-
-			StringView curr(m_curr);
-			m_curr = bx::strFindNl(m_curr);
-
-			StringView line(curr.getPtr(), m_curr.getPtr() );
-
-			return strRTrim(strRTrim(line, "\n"), "\r");
+			return 0;
 		}
 
-		return m_curr;
+		const char* ptr = _str;
+		for (; 0 < _max && *ptr != '\0'; ++ptr, --_max) {};
+		return int32_t(ptr - _str);
 	}
 
-	inline bool LineReader::isDone() const
+	typedef char (*CharFn)(char _ch);
+
+	inline BX_CONSTEXPR_FUNC char toNoop(char _ch)
 	{
-		return m_curr.getPtr() == m_str.getTerm();
+		return _ch;
 	}
 
-	inline uint32_t LineReader::getLine() const
+	template<CharFn fn>
+	inline constexpr int32_t strCmp(const char* _lhs, int32_t _lhsMax, const char* _rhs, int32_t _rhsMax)
 	{
-		return m_line;
+		int32_t max = min(_lhsMax, _rhsMax);
+
+		for (
+			; 0 < max && fn(*_lhs) == fn(*_rhs)
+			; ++_lhs, ++_rhs, --max
+			)
+		{
+			if (*_lhs == '\0'
+			||  *_rhs == '\0')
+			{
+				break;
+			}
+		}
+
+		if (0 == max)
+		{
+			return _lhsMax == _rhsMax ? 0 : _lhsMax > _rhsMax ? 1 : -1;
+		}
+
+		return fn(*_lhs) - fn(*_rhs);
+	}
+
+	inline constexpr int32_t strCmp(const StringView& _lhs, const StringView& _rhs, int32_t _max)
+	{
+		return strCmp<toNoop>(
+			  _lhs.getPtr()
+			, min(_lhs.getLength(), _max)
+			, _rhs.getPtr()
+			, min(_rhs.getLength(), _max)
+			);
+	}
+
+	inline constexpr int32_t strCmpI(const StringView& _lhs, const StringView& _rhs, int32_t _max)
+	{
+		return strCmp<toLower>(
+			  _lhs.getPtr()
+			, min(_lhs.getLength(), _max)
+			, _rhs.getPtr()
+			, min(_rhs.getLength(), _max)
+			);
+	}
+
+	inline constexpr int32_t strCmpV(const char* _lhs, int32_t _lhsMax, const char* _rhs, int32_t _rhsMax)
+	{
+		int32_t max  = min(_lhsMax, _rhsMax);
+		int32_t ii   = 0;
+		int32_t idx  = 0;
+		bool    zero = true;
+
+		for (
+			; 0 < max && _lhs[ii] == _rhs[ii]
+			; ++ii, --max
+			)
+		{
+			const uint8_t ch = _lhs[ii];
+			if ('\0' == ch
+			||  '\0' == _rhs[ii])
+			{
+				break;
+			}
+
+			if (!isNumeric(ch) )
+			{
+				idx  = ii+1;
+				zero = true;
+			}
+			else if ('0' != ch)
+			{
+				zero = false;
+			}
+		}
+
+		if (0 == max)
+		{
+			return _lhsMax == _rhsMax ? 0 : _lhs[ii] - _rhs[ii];
+		}
+
+		if ('0' != _lhs[idx]
+		&&  '0' != _rhs[idx])
+		{
+			int32_t jj = 0;
+			for (jj = ii
+				; 0 < max && isNumeric(_lhs[jj])
+				; ++jj, --max
+				)
+			{
+				if (!isNumeric(_rhs[jj]) )
+				{
+					return 1;
+				}
+			}
+
+			if (isNumeric(_rhs[jj]))
+			{
+				return -1;
+			}
+		}
+		else if (zero
+			 &&  idx < ii
+			 && (isNumeric(_lhs[ii]) || isNumeric(_rhs[ii]) ) )
+		{
+			return (_lhs[ii] - '0') - (_rhs[ii] - '0');
+		}
+
+		return 0 == max && _lhsMax == _rhsMax ? 0 : _lhs[ii] - _rhs[ii];
+	}
+
+	inline constexpr int32_t strCmpV(const StringView& _lhs, const StringView& _rhs, int32_t _max)
+	{
+		return strCmpV(
+			  _lhs.getPtr()
+			, min(_lhs.getLength(), _max)
+			, _rhs.getPtr()
+			, min(_rhs.getLength(), _max)
+			);
 	}
 
 	inline bool hasPrefix(const StringView& _str, const StringView& _prefix)
@@ -351,5 +614,191 @@ namespace bx
 
 		return _str;
 	}
+
+	inline bool fromString(int8_t* _out, const StringView& _str)
+	{
+		long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<int8_t>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	inline bool fromString(uint8_t* _out, const StringView& _str)
+	{
+		unsigned long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<uint8_t>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	inline bool fromString(int16_t* _out, const StringView& _str)
+	{
+		long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<int16_t>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	inline bool fromString(uint16_t* _out, const StringView& _str)
+	{
+		unsigned long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<uint16_t>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	inline bool fromString(int32_t* _out, const StringView& _str)
+	{
+		long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<int32_t>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	inline bool fromString(uint32_t* _out, const StringView& _str)
+	{
+		unsigned long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<uint32_t>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	inline bool fromString(long* _out, const StringView& _str)
+	{
+		long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<long>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	inline bool fromString(unsigned long* _out, const StringView& _str)
+	{
+		unsigned long long tmp;
+		const bool result = fromString(&tmp, _str);
+		*_out = saturateCast<unsigned long>(tmp);
+
+		return result
+			&& *_out == tmp
+			;
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline FixedStringT<MaxCapacityT> toHuman(uint64_t _value)
+	{
+		FixedStringT<MaxCapacityT> result;
+		auto& pod = result.asPod();
+
+		pod.len = formatHumanNumber(pod.storage, MaxCapacityT, double(_value), 0);
+
+		return result;
+	};
+
+	template<uint16_t MaxCapacityT>
+	inline FixedStringT<MaxCapacityT> toHuman(uint64_t _value, Units::Enum _units, uint8_t _numFrac)
+	{
+		FixedStringT<MaxCapacityT> result;
+		auto& pod = result.asPod();
+
+		switch (_units)
+		{
+		case Units::Kilo:
+			pod.len = formatHumanNumber(pod.storage, MaxCapacityT, double(_value), _numFrac, 1000.0, "", " KMGTPEZY");
+			break;
+
+		case Units::KiloByte:
+			pod.len = formatHumanNumber(pod.storage, MaxCapacityT, double(_value), _numFrac, 1000.0, "B", "BkMGTPEZY");
+			break;
+
+		case Units::KibiByte:
+		default:
+			pod.len = formatHumanNumber(pod.storage, MaxCapacityT, double(_value), _numFrac, 1024.0, "iB", "BKMGTPEZY");
+			break;
+		}
+
+		return result;
+	};
+
+	inline StringView strFind(const StringView& _str, char _ch)
+	{
+		const char* ptr = internal::strFind(_str.getPtr(), _str.getLength(), _ch);
+
+		if (NULL == ptr)
+		{
+			return StringView(_str.getTerm(), _str.getTerm() );
+		}
+
+		return StringView(ptr, 1);
+	}
+
+	inline StringView strRFind(const StringView& _str, char _ch)
+	{
+		const char* ptr = internal::strRFind(_str.getPtr(), _str.getLength(), _ch);
+
+		if (NULL == ptr)
+		{
+			return StringView(_str.getTerm(), _str.getTerm() );
+		}
+
+		return StringView(ptr, 1);
+	}
+
+	inline StringView strFind(const StringView& _str, const StringView& _find, int32_t _num)
+	{
+		const int32_t len = min(_find.getLength(), _num);
+		const char*   ptr = internal::strFind(_str.getPtr(), _str.getLength(), _find.getPtr(), len);
+
+		if (NULL == ptr)
+		{
+			return StringView(_str.getTerm(), _str.getTerm() );
+		}
+
+		return StringView(ptr, len);
+	}
+
+	inline StringView strFindI(const StringView& _str, const StringView& _find, int32_t _num)
+	{
+		const int32_t len = min(_find.getLength(), _num);
+		const char*   ptr = internal::strFindI(_str.getPtr(), _str.getLength(), _find.getPtr(), len);
+
+		if (NULL == ptr)
+		{
+			return StringView(_str.getTerm(), _str.getTerm() );
+		}
+
+		return StringView(ptr, len);
+	}
+
+	template<uint16_t MaxCapacityT>
+	inline FixedStringT<MaxCapacityT> toHuman(Ticks _value, uint8_t _numFrac)
+	{
+		FixedStringT<MaxCapacityT> result;
+		auto& pod = result.asPod();
+
+		const double value = toSeconds<double>(_value);
+		pod.len = formatHumanNumber(pod.storage, MaxCapacityT, value, _numFrac, 1000.0, "s", "pnum ", 4);
+
+		return result;
+	};
 
 } // namespace bx

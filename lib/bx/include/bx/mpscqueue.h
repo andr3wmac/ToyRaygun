@@ -1,6 +1,6 @@
 /*
- * Copyright 2010-2021 Branimir Karadzic. All rights reserved.
- * License: https://github.com/bkaradzic/bx#license-bsd-2-clause
+ * Copyright 2010-2026 Branimir Karadzic. All rights reserved.
+ * License: https://github.com/bkaradzic/bx/blob/master/LICENSE
  */
 
 #ifndef BX_MPSCQUEUE_H_HEADER_GUARD
@@ -17,11 +17,17 @@ namespace bx
 	class MpScUnboundedQueueT
 	{
 		BX_CLASS(MpScUnboundedQueueT
+			, NO_DEFAULT_CTOR
 			, NO_COPY
-			, NO_ASSIGNMENT
 			);
 
 	public:
+		/// Constructs empty queue.
+		///
+		/// @param[in] _allocator Allocator for queue nodes, must be CPU accessible and thread safe.
+		///
+		MpScUnboundedQueueT(AllocatorHandle _allocator);
+
 		///
 		MpScUnboundedQueueT(AllocatorI* _allocator);
 
@@ -47,11 +53,17 @@ namespace bx
 	class MpScUnboundedBlockingQueue
 	{
 		BX_CLASS(MpScUnboundedBlockingQueue
+			, NO_DEFAULT_CTOR
 			, NO_COPY
-			, NO_ASSIGNMENT
 			);
 
 	public:
+		/// Constructs empty queue.
+		///
+		/// @param[in] _allocator Allocator for queue nodes, must be CPU accessible and thread safe.
+		///
+		MpScUnboundedBlockingQueue(AllocatorHandle _allocator);
+
 		///
 		MpScUnboundedBlockingQueue(AllocatorI* _allocator);
 

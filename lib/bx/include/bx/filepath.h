@@ -1,6 +1,6 @@
 /*
- * Copyright 2010-2021 Branimir Karadzic. All rights reserved.
- * License: https://github.com/bkaradzic/bx#license-bsd-2-clause
+ * Copyright 2010-2026 Branimir Karadzic. All rights reserved.
+ * License: https://github.com/bkaradzic/bx/blob/master/LICENSE
  */
 
 #ifndef BX_FILEPATH_H_HEADER_GUARD
@@ -23,9 +23,14 @@ namespace bx
 		/// Special OS directories:
 		enum Enum
 		{
-			Current, //!< Current directory.
-			Temp,    //!< Temporary directory.
-			Home,    //!< User's home directory.
+			Current,    //!< Current directory.
+			Executable, //!< Executable file path.
+			Home,       //!< User's home directory.
+			Temp,       //!< Temporary directory.
+			Downloads,  //!< User's downloads directory.
+			Config,     //!< User's application configuration directory.
+			Data,       //!< User's application data directory.
+			Cache,      //!< User's application cache directory.
 
 			Count
 		};
@@ -39,6 +44,9 @@ namespace bx
 	/// +-path     base-+  +-ext
 	///                 ^^^^^^^
 	///                 +-filename
+	///
+	/// Paths are UTF-8 on every platform. On Windows they are converted to UTF-16 before reaching
+	/// the OS, so the process code page has no effect on them.
 	///
 	class FilePath
 	{
@@ -58,6 +66,10 @@ namespace bx
 		/// Construct file path from string.
 		///
 		FilePath(const StringView& _str);
+
+		/// Assign file path from string.
+		///
+		FilePath& operator=(const char* _rhs);
 
 		/// Assign file path from string.
 		///

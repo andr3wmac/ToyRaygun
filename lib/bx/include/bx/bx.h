@@ -1,24 +1,29 @@
 /*
- * Copyright 2010-2021 Branimir Karadzic. All rights reserved.
- * License: https://github.com/bkaradzic/bx#license-bsd-2-clause
+ * Copyright 2010-2026 Branimir Karadzic. All rights reserved.
+ * License: https://github.com/bkaradzic/bx/blob/master/LICENSE
  */
 
 #ifndef BX_H_HEADER_GUARD
 #define BX_H_HEADER_GUARD
 
-#include <alloca.h> // alloca
 #include <stdarg.h> // va_list
+#include <stddef.h> // ptrdiff_t
 #include <stdint.h> // uint32_t
 #include <stdlib.h> // size_t
-#include <stddef.h> // ptrdiff_t
 
 #include "platform.h"
 #include "config.h"
+#include "constants.h"
 #include "macros.h"
 #include "debug.h"
+#include "typetraits.h"
 
 ///
 #define BX_COUNTOF(_x) sizeof(bx::CountOfRequireArrayArgumentT(_x) )
+
+///
+#define BX_OFFSETOF(_type, _member) \
+	(reinterpret_cast<ptrdiff_t>(&(reinterpret_cast<_type*>(16)->_member) )-ptrdiff_t(16) )
 
 ///
 #if BX_COMPILER_MSVC
@@ -30,60 +35,275 @@
 ///
 #define BX_ENABLED(_x) BX_IGNORE_C4127(bx::isEnabled<!!(_x)>::value)
 
+///
+#define BX_DECLARE_TAG(_name)  \
+	struct    _name ## Tag {}; \
+	constexpr _name ## Tag _name
+
 namespace bx
 {
-	/// Used to return successful execution of a program code.
-	constexpr int32_t kExitSuccess = 0;
+	/// Placement new tag.
+	BX_DECLARE_TAG(PlacementNew);
 
-	/// Used to return unsuccessful execution of a program code.
-	constexpr int32_t kExitFailure = 1;
+	/// Fields are left uninitialized.
+	BX_DECLARE_TAG(InitNone);
 
-	/// Returns true if type `Ty` is trivially copyable / POD type.
-	template<class Ty>
-	constexpr bool isTriviallyCopyable();
+	/// Fields are initialized to zero.
+	BX_DECLARE_TAG(InitZero);
+
+	/// Fields are initialized to identity value.
+	BX_DECLARE_TAG(InitIdentity);
+
+	/// Construct in place from arguments.
+	BX_DECLARE_TAG(Emplace);
+
+	/// Reinterpret data.
+	BX_DECLARE_TAG(Reinterpret);
+
+	/// Copy tag.
+	BX_DECLARE_TAG(Copy);
+
+	/// Unchecked tag, caller guarantees preconditions and treats failure as fatal.
+	BX_DECLARE_TAG(Unchecked);
+
+	/// Source location with file path, and file line.
+	///
+	struct Location
+	{
+		/// Default constructor.
+		///
+		constexpr Location()
+			: filePath(""), line(0) {}
+
+		/// Constructor with specific file name, and line number.
+		///
+		constexpr Location(const char* _filePath, uint32_t _line)
+			: filePath(_filePath), line(_line) {}
+
+		/// Current source location.
+		///
+		static constexpr Location current(
+			  const char* _filePath = __builtin_FILE()
+			, uint32_t _line = __builtin_LINE()
+			)
+		{
+			return Location(_filePath, _line);
+		}
+
+		const char* filePath; //!< File path.
+		uint32_t    line;     //!< File line.
+	};
+
+	/// Unknown source code location.
+	static constexpr Location kUnknownLocation("Unknown?", 0);
+
+	/// Source location with file path, file line, and function name.
+	///
+	struct LocationFull
+	{
+		/// Default constructor.
+		///
+		constexpr LocationFull()
+			: function(""), filePath(""), line(0) {}
+
+		/// Constructor with specific function name, file name, and line number.
+		///
+		constexpr LocationFull(const char* _function, const char* _filePath, uint32_t _line)
+			: function(_function), filePath(_filePath), line(_line) {}
+
+		/// Current source location.
+		///
+		static constexpr LocationFull current(
+			  const char* _function = __builtin_FUNCTION()
+			, const char* _filePath = __builtin_FILE()
+			, uint32_t _line = __builtin_LINE()
+			)
+		{
+			return LocationFull(_function, _filePath, _line);
+		}
+
+		const char* function; //!< Function name.
+		const char* filePath; //!< File path.
+		uint32_t    line;     //!< File line.
+	};
+
+	/// Unknown source code location.
+	static constexpr LocationFull kUnknownLocationFull("Unknown?", "Unknown?", 0);
+
+	/// Assert handler function.
+	///
+	/// @param[in] _location Source code location where function is called.
+	/// @param[in] _skip Skip top N stack frames.
+	/// @param[in] _format Printf style format.
+	/// @param[in] _argList Arguments for `_format` specification.
+	///
+	/// @returns True if assert should stop code execution, otherwise returns false.
+	///
+	typedef bool (*AssertHandlerFn)(const Location& _location, uint32_t _skip, const char* _format, va_list _argList);
+
+	/// Set assert handler function.
+	///
+	/// @param[in] _assertHandlerFn Pointer to AssertHandlerFn function.
+	///
+	/// @remarks It can be set only once. This is usually done on application startup.
+	///
+	void setAssertHandler(AssertHandlerFn _assertHandlerFn);
+
+	/// Assert function calls AssertHandlerFn.
+	///
+	/// @param[in] _location Source code location where function is called.
+	/// @param[in] _skip Skip top N stack frames.
+	/// @param[in] _format Printf style format.
+	/// @param[in] ... Arguments for `_format` specification.
+	///
+	/// @returns True if assert should stop code execution, otherwise returns false.
+	///
+	bool assertFunction(const Location& _location, uint32_t _skip, const char* _format, ...);
+
+	/// Arithmetic type `Ty` limits.
+	template<typename Ty, bool SignT = isSigned<Ty>()>
+	struct LimitsT;
 
 	/// Find the address of an object of a class that has an overloaded unary ampersand (&) operator.
-	template <class Ty>
+	template<typename Ty>
 	Ty* addressOf(Ty& _a);
 
 	/// Find the address of an object of a class that has an overloaded unary ampersand (&) operator.
-	template <class Ty>
+	template<typename Ty>
 	const Ty* addressOf(const Ty& _a);
+
+	/// Returns typed pointer from typeless pointer offseted.
+	///
+	/// @param[in] _ptr Pointer to get offset from.
+	/// @param[in] _offsetInBytes Offset from pointer in bytes.
+	///
+	/// @returns Typed pointer from typeless pointer offseted.
+	///
+	template<typename Ty>
+	Ty* addressOf(void* _ptr, ptrdiff_t _offsetInBytes = 0);
+
+	/// Returns typed pointer from typeless pointer offseted.
+	///
+	/// @param[in] _ptr Pointer to get offset from.
+	/// @param[in] _offsetInBytes Offset from pointer in bytes.
+	///
+	/// @returns Typed pointer from typeless pointer offseted.
+	///
+	template<typename Ty>
+	const Ty* addressOf(const void* _ptr, ptrdiff_t _offsetInBytes = 0);
+
+	/// Loads a value of type Ty from an naturally aligned memory location.
+	///
+	/// @param[in] _ptr Pointer to the memory location.
+	/// @returns The loaded value of type Ty.
+	///
+	template<typename Ty>
+	inline Ty loadAligned(const void* _ptr);
+
+	/// Loads a value of type Ty from a potentially unaligned memory location.
+	///
+	/// @param[in] _ptr Pointer to the memory location.
+	/// @returns The loaded value of type Ty.
+	///
+	template<typename Ty>
+	inline Ty loadUnaligned(const void* _ptr);
+
+	/// Stores a value of type Ty to an naturally aligned memory location.
+	///
+	/// @param[out] _ptr Pointer to the destination memory.
+	/// @param[in] _value The value to store.
+	///
+	template<typename Ty>
+	inline void storeAligned(void* _outPtr, const Ty& _value);
+
+	/// Stores a value of type Ty to a potentially unaligned memory location.
+	///
+	/// @param[out] _ptr Pointer to the destination memory.
+	/// @param[in] _value The value to store.
+	///
+	template<typename Ty>
+	inline void storeUnaligned(void* _outPtr, const Ty& _value);
 
 	/// Swap two values.
 	template<typename Ty>
+	requires (isMoveConstructible<Ty>() && isMoveAssignable<Ty>() )
 	void swap(Ty& _a, Ty& _b);
 
 	/// Swap memory.
 	void swap(void* _a, void* _b, size_t _numBytes);
 
+	/// Returns numeric minimum of type.
+	template<typename Ty>
+	constexpr Ty min();
+
+	/// Returns numeric maximum of type.
+	template<typename Ty>
+	constexpr Ty max();
+
 	/// Returns minimum of two values.
 	template<typename Ty>
-	constexpr Ty min(const Ty& _a, const Ty& _b);
+	constexpr Ty min(const Ty& _a, const TypeIdentityType<Ty>& _b);
 
 	/// Returns maximum of two values.
 	template<typename Ty>
-	constexpr Ty max(const Ty& _a, const Ty& _b);
+	constexpr Ty max(const Ty& _a, const TypeIdentityType<Ty>& _b);
 
 	/// Returns minimum of three or more values.
 	template<typename Ty, typename... Args>
-	constexpr Ty min(const Ty& _a, const Ty& _b, const Args&... _args);
+	constexpr Ty min(const Ty& _a, const TypeIdentityType<Ty>& _b, const Args&... _args);
 
 	/// Returns maximum of three or more values.
 	template<typename Ty, typename... Args>
-	constexpr Ty max(const Ty& _a, const Ty& _b, const Args&... _args);
+	constexpr Ty max(const Ty& _a, const TypeIdentityType<Ty>& _b, const Args&... _args);
 
 	/// Returns middle of three or more values.
 	template<typename Ty, typename... Args>
-	constexpr Ty mid(const Ty& _a, const Ty& _b, const Args&... _args);
+	constexpr Ty mid(const Ty& _a, const TypeIdentityType<Ty>& _b, const Args&... _args);
 
 	/// Returns clamped value between min/max.
 	template<typename Ty>
-	constexpr Ty clamp(const Ty& _a, const Ty& _min, const Ty& _max);
+	constexpr Ty clamp(const Ty& _a, const TypeIdentityType<Ty>& _min, const TypeIdentityType<Ty>& _max);
+
+	/// Returns true if value `_a` is in inclusive range [`_min`, `_max`].
+	template<typename Ty>
+	constexpr bool isInRange(const Ty& _a, const TypeIdentityType<Ty>& _min, const TypeIdentityType<Ty>& _max);
 
 	/// Returns true if value `_a` is power of 2.
 	template<typename Ty>
 	constexpr bool isPowerOf2(Ty _a);
+
+	/// Returns true if it's evaluated as constexpr.
+	constexpr bool isConstantEvaluated();
+
+	/// Returns a value of type `Ty` by reinterpreting the object representation of `FromT`.
+	template <typename Ty, typename FromT>
+	constexpr Ty bitCast(const FromT& _from);
+
+	/// Returns `_a` unchanged, hidden from the optimizer, so the operation producing it is not
+	/// combined with the one consuming it, e.g. a multiply and an add fused into a multiply-add.
+	/// No instruction for values in registers; classes and unions go through memory.
+	///
+	/// @param[in] _a Value.
+	///
+	/// @returns `_a`.
+	///
+	template<typename Ty>
+	Ty compilerHideValue(Ty _a);
+
+	/// Performs `static_cast` of value `_from`, and if value doesn't fit result type `Ty` it clamps
+	/// the value to `Ty` min/max.
+	template<typename Ty, typename FromT>
+	constexpr Ty saturateCast(FromT _from);
+
+	/// Performs `static_cast` of value `_from`, and returns true if the value `_from` is
+	/// representable as `Ty`.
+	template<typename Ty, typename FromT>
+	constexpr bool narrowCastTest(Ty* _out, const FromT& _from);
+
+	/// Performs `static_cast` of value `_from`, and in debug build runtime verifies/asserts
+	/// that the value didn't change.
+	template<typename Ty, typename FromT>
+	Ty narrowCast(const FromT& _from, Location _location = Location::current() );
 
 	/// Copy memory block.
 	///
@@ -171,6 +391,30 @@ namespace bx
 		, uint32_t _numStrides
 		);
 
+	/// Fill memory block to specified value `_ch`, the compiler can't remove it as a dead store.
+	///
+	/// @param _dst Destination pointer.
+	/// @param _ch Fill value.
+	/// @param _numBytes Number of bytes to fill.
+	///
+	void memSetSecure(void* _dst, uint8_t _ch, size_t _numBytes);
+
+	/// Fill strided memory block to specified value `_ch`, the compiler can't remove it as a dead store.
+	///
+	/// @param _dst Destination pointer.
+	/// @param _dstStride Destination stride.
+	/// @param _ch Fill value.
+	/// @param _stride Number of bytes per stride to fill.
+	/// @param _numStrides Number of strides.
+	///
+	void memSetSecure(
+		  void* _dst
+		, uint32_t _dstStride
+		, uint8_t _ch
+		, uint32_t _stride
+		, uint32_t _numStrides
+		);
+
 	/// Compare two memory blocks.
 	///
 	/// @param _lhs Pointer to memory block.
@@ -182,7 +426,7 @@ namespace bx
 	///
 	int32_t memCmp(const void* _lhs, const void* _rhs, size_t _numBytes);
 
-	/// Gather data scattered throught memory into linear memory block.
+	/// Gather data scattered through memory into linear memory block.
 	///
 	/// @param _dst Destination pointer.
 	/// @param _src Source pointer.
@@ -213,7 +457,78 @@ namespace bx
 		, uint32_t _numStrides
 		);
 
+	/// Greatest common divisor.
+	///
+	BX_CONSTEXPR_FUNC uint32_t gcd(uint32_t _a, uint32_t _b);
+
+	/// Least common multiple.
+	///
+	BX_CONSTEXPR_FUNC uint32_t lcm(uint32_t _a, uint32_t _b);
+
+	/// Align to arbitrary stride.
+	///
+	BX_CONSTEXPR_FUNC uint32_t strideAlign(uint32_t _offset, uint32_t _stride);
+
+	/// Align to arbitrary stride and Min bytes.
+	///
+	template<uint32_t Min>
+	BX_CONSTEXPR_FUNC uint32_t strideAlign(uint32_t _offset, uint32_t _stride);
+
+	/// Returns true if value is aligned to _align boundary.
+	///
+	template<typename Ty>
+	BX_CONSTEXPR_FUNC bool isAligned(Ty _a, size_t _align);
+
+	template<>
+	BX_CONSTEXPR_FUNC bool isAligned(const void* _ptr, size_t _align);
+
+	/// Aligns _a down to nearest multiple of _align.
+	///
+	template<typename Ty>
+	BX_CONSTEXPR_FUNC Ty alignDown(Ty _a, size_t _align);
+
+	template<typename Ty>
+	BX_CONSTEXPR_FUNC Ty* alignDown(Ty* _ptr, size_t _align);
+
+	template<typename Ty>
+	BX_CONSTEXPR_FUNC const Ty* alignDown(const Ty* _ptr, size_t _align);
+
+	/// Aligns _a up to nearest multiple of _align.
+	///
+	template<typename Ty>
+	BX_CONSTEXPR_FUNC Ty alignUp(Ty _a, size_t _align);
+
+	template<typename Ty>
+	BX_CONSTEXPR_FUNC Ty* alignUp(Ty* _ptr, size_t _align);
+
+	template<typename Ty>
+	BX_CONSTEXPR_FUNC const Ty* alignUp(const Ty* _ptr, size_t _align);
+
 } // namespace bx
+
+/// Converts KiB to bytes.
+///
+/// @param[in] _size Size in KiB.
+///
+/// @returns Size in bytes. Compile error when it doesn't fit `size_t`.
+///
+consteval size_t operator""_KiB(unsigned long long _size);
+
+/// Converts MiB to bytes.
+///
+/// @param[in] _size Size in MiB.
+///
+/// @returns Size in bytes. Compile error when it doesn't fit `size_t`.
+///
+consteval size_t operator""_MiB(unsigned long long _size);
+
+/// Converts GiB to bytes.
+///
+/// @param[in] _size Size in GiB.
+///
+/// @returns Size in bytes. Compile error when it doesn't fit `size_t`.
+///
+consteval size_t operator""_GiB(unsigned long long _size);
 
 #include "inline/bx.inl"
 

@@ -1,6 +1,6 @@
 /*
- * Copyright 2010-2021 Branimir Karadzic. All rights reserved.
- * License: https://github.com/bkaradzic/bx#license-bsd-2-clause
+ * Copyright 2010-2026 Branimir Karadzic. All rights reserved.
+ * License: https://github.com/bkaradzic/bx/blob/master/LICENSE
  */
 
 #ifndef BX_FILE_H_HEADER_GUARD
@@ -124,19 +124,31 @@ namespace bx
 
 	/// Creates a directory named `_filePath`.
 	///
-	bool make(const FilePath& _filePath, Error* _err = bx::ErrorIgnore{});
+	bool make(const FilePath& _filePath, Error* _err = ErrorIgnore{});
 
 	/// Creates a directory named `_filePath` along with all necessary parents.
 	///
-	bool makeAll(const FilePath& _filePath, Error* _err = bx::ErrorIgnore{});
+	bool makeAll(const FilePath& _filePath, Error* _err = ErrorIgnore{});
 
 	/// Removes file or directory.
 	///
-	bool remove(const FilePath& _filePath, Error* _err = bx::ErrorIgnore{});
+	bool remove(const FilePath& _filePath, Error* _err = ErrorIgnore{});
 
-	/// Removes file or directory recursivelly.
+	/// Removes file or directory recursively.
 	///
-	bool removeAll(const FilePath& _filePath, Error* _err = bx::ErrorIgnore{});
+	bool removeAll(const FilePath& _filePath, Error* _err = ErrorIgnore{});
+
+	/// Copies file contents.
+	///
+	bool copy(const FilePath& _from, const FilePath& _to, Error* _err = ErrorIgnore{});
+
+	/// Moves file or directory.
+	///
+	bool move(const FilePath& _from, const FilePath& _to, Error* _err = ErrorIgnore{});
+
+	/// Moves file or directory into OS trash (Recycle Bin).
+	///
+	bool moveToTrash(const FilePath& _filePath, Error* _err = ErrorIgnore{});
 
 } // namespace bx
 
