@@ -8,6 +8,7 @@
 using namespace toyraygun;
 
 #include <iostream>
+#include <limits>
 #include <bx/math.h>
 
 static bx::Vec3 cubeVertices[] = {
@@ -106,9 +107,22 @@ void Scene::addGeometry(bx::Vec3* vertices,
                         bx::Vec3 color,
                         unsigned int materialID)
 {
-    for (int i = 0; i < triangleCount; ++i)
+    if (triangleCount <= 0)
     {
-        uint32_t idx[] = { indices[(i * 3) + 0], indices[(i * 3) + 1], indices[(i * 3) + 2] };
+        return;
+    }
+
+    const uint64_t indexCount = static_cast<uint64_t>(triangleCount) * 3;
+    constexpr uint64_t maxVertexCount = uint64_t{std::numeric_limits<uint32_t>::max()} + 1;
+    if (indexCount > maxVertexCount || m_vertexBuffer.size() > maxVertexCount - indexCount)
+    {
+        std::cerr << "Scene geometry exceeds the 32-bit vertex index limit.\n";
+        return;
+    }
+
+    for (size_t i = 0; i < indexCount; i += 3)
+    {
+        uint32_t idx[] = { indices[i], indices[i + 1], indices[i + 2] };
         bx::Vec3 normal = bx::calcNormal(vertices[idx[0]], vertices[idx[1]], vertices[idx[2]]);
         
         for (int j = 0; j < 3; ++j)
@@ -118,7 +132,7 @@ void Scene::addGeometry(bx::Vec3* vertices,
             xfrmNormal = bx::normalize(xfrmNormal);
 
             m_vertexBuffer.push_back(xfrmVert);
-            m_indexBuffer.push_back(m_vertexBuffer.size() - 1);
+            m_indexBuffer.push_back(static_cast<uint32_t>(m_vertexBuffer.size() - 1));
             m_normalBuffer.push_back(xfrmNormal);
             m_colorBuffer.push_back(color);
         }

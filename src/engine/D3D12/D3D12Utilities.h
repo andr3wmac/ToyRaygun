@@ -84,7 +84,7 @@ inline void ThrowIfFalse(bool value, const char* msg)
 inline void SetName(ID3D12Object* pObject, const char* name)
 {
     WCHAR fullName[50];
-    if (swprintf_s(fullName, L"%s", name) > 0)
+    if (swprintf_s(fullName, L"%hs", name) > 0)
     {
         pObject->SetName(fullName);
     }
@@ -92,7 +92,7 @@ inline void SetName(ID3D12Object* pObject, const char* name)
 inline void SetNameIndexed(ID3D12Object* pObject, const char* name, UINT index)
 {
     WCHAR fullName[50];
-    if (swprintf_s(fullName, L"%s[%u]", name, index) > 0)
+    if (swprintf_s(fullName, L"%hs[%u]", name, index) > 0)
     {
         pObject->SetName(fullName);
     }

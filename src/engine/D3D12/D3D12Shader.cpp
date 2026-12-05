@@ -1,5 +1,5 @@
 #include "D3D12Shader.h"
-#include <iostream>
+#include <intsafe.h>
 
 ComPtr<IDxcLibrary> D3D12Shader::m_library;
 ComPtr<IDxcCompiler> D3D12Shader::m_compiler;
@@ -63,7 +63,14 @@ bool D3D12Shader::compileBlob(int blobIndex, std::wstring sourceName, std::wstri
 bool D3D12Shader::compile(ShaderType type)
 {
     std::string sourceString = m_sourceText.str();
-    HRESULT hr = m_library->CreateBlobWithEncodingOnHeapCopy(sourceString.c_str(), sourceString.length(),
+    UINT32 sourceSize;
+    if (FAILED(SizeTToUInt32(sourceString.size(), &sourceSize)))
+    {
+        OutputDebugString("Shader source exceeds the DXC size limit.\n");
+        return false;
+    }
+
+    HRESULT hr = m_library->CreateBlobWithEncodingOnHeapCopy(sourceString.c_str(), sourceSize,
         CP_UTF8, m_sourceBlob.ReleaseAndGetAddressOf());
 
     if (FAILED(hr))

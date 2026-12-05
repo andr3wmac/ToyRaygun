@@ -74,6 +74,9 @@ project "ToyRaygun"
         }
 
     filter "system:windows"
+        exceptionhandling "On"
+        staticruntime "On"
+
         includedirs {
             path.join(LIB_DIR, "SDL2-2.0.18/include/"),  
             path.join(LIB_DIR, "bx/include/compat/msvc/"),
@@ -94,7 +97,6 @@ project "ToyRaygun"
             "d3dcompiler",
 
             path.join(LIB_DIR, "SDL2-2.0.18/lib/x64/SDL2"),
-            path.join(LIB_DIR, "bx/lib/x64/bxRelease"),
             path.join(LIB_DIR, "DirectXShaderCompiler/lib/x64/dxcompiler")              
         }
 
@@ -103,6 +105,12 @@ project "ToyRaygun"
             "{COPYFILE} \"" .. path.getabsolute(path.join(LIB_DIR, "DirectXShaderCompiler/bin/x64/dxcompiler.dll")) .. "\" \"%{cfg.buildtarget.directory}/dxcompiler.dll\"",
             "{COPYFILE} \"" .. path.getabsolute(path.join(LIB_DIR, "DirectXShaderCompiler/bin/x64/dxil.dll")) .. "\" \"%{cfg.buildtarget.directory}/dxil.dll\"",
         }
+
+    filter { "system:windows", "configurations:Debug*" }
+        links { path.join(LIB_DIR, "bx/lib/x64/bxDebug") }
+
+    filter { "system:windows", "configurations:Release*" }
+        links { path.join(LIB_DIR, "bx/lib/x64/bxRelease") }
 
     filter { "files:**.hlsl" }
         if excludefrombuild then

@@ -13,6 +13,7 @@
 #include "engine/Texture.h"
 
 #include <bx/math.h>
+#include <intsafe.h>
 
 using namespace DirectX;
 
@@ -251,13 +252,15 @@ void D3D12Renderer::BuildGeometry(toyraygun::Scene* scene)
     auto device = m_device->GetD3DDevice();
 
     std::vector<Index> indices;
-    for (int i = 0; i < scene->m_indexBuffer.size(); ++i)
+    for (const uint32_t sceneIndex : scene->m_indexBuffer)
     {
-        indices.push_back(scene->m_indexBuffer[i]);
+        Index index;
+        ThrowIfFailed(UIntToUInt16(sceneIndex, &index), "Scene index exceeds the 16-bit Direct3D index format.\n");
+        indices.push_back(index);
     }
 
     std::vector<Vertex> vertices;
-    for (int i = 0; i < scene->m_vertexBuffer.size(); ++i)
+    for (size_t i = 0; i < scene->m_vertexBuffer.size(); ++i)
     {
         vertices.push_back({ 
             XMFLOAT3(scene->m_vertexBuffer[i].x, scene->m_vertexBuffer[i].y, scene->m_vertexBuffer[i].z),
@@ -267,14 +270,14 @@ void D3D12Renderer::BuildGeometry(toyraygun::Scene* scene)
     }
 
     std::vector<uint32_t> materialIDs;
-    for (int i = 0; i < scene->m_materialIDBuffer.size(); ++i)
+    for (size_t i = 0; i < scene->m_materialIDBuffer.size(); ++i)
     {
         materialIDs.push_back(scene->m_materialIDBuffer[i]);
     }
 
-    AllocateUploadBuffer(device, &indices[0], sizeof(Index) * indices.size(), &m_indexBuffer.resource);
-    AllocateUploadBuffer(device, &vertices[0], sizeof(Vertex) * vertices.size(), &m_vertexBuffer.resource);
-    AllocateUploadBuffer(device, &materialIDs[0], sizeof(uint32_t) * materialIDs.size(), &m_materialIDBuffer.resource);
+    AllocateUploadBuffer(device, indices.data(), sizeof(Index) * indices.size(), &m_indexBuffer.resource);
+    AllocateUploadBuffer(device, vertices.data(), sizeof(Vertex) * vertices.size(), &m_vertexBuffer.resource);
+    AllocateUploadBuffer(device, materialIDs.data(), sizeof(uint32_t) * materialIDs.size(), &m_materialIDBuffer.resource);
 
     CreateBufferSRV(&m_indexBuffer, indices.size() / sizeof(Index), 0);
     CreateBufferSRV(&m_vertexBuffer, vertices.size(), sizeof(Vertex));
@@ -295,11 +298,11 @@ void D3D12Renderer::BuildAccelerationStructures()
     D3D12_RAYTRACING_GEOMETRY_DESC geometryDesc = {};
     geometryDesc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
     geometryDesc.Triangles.IndexBuffer = m_indexBuffer.resource->GetGPUVirtualAddress();
-    geometryDesc.Triangles.IndexCount = static_cast<UINT>(m_indexBuffer.resource->GetDesc().Width) / sizeof(Index);
+    ThrowIfFailed(UInt64ToUInt(m_indexBuffer.resource->GetDesc().Width / sizeof(Index), &geometryDesc.Triangles.IndexCount));
     geometryDesc.Triangles.IndexFormat = DXGI_FORMAT_R16_UINT;
     geometryDesc.Triangles.Transform3x4 = 0;
     geometryDesc.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-    geometryDesc.Triangles.VertexCount = static_cast<UINT>(m_vertexBuffer.resource->GetDesc().Width) / sizeof(Vertex);
+    ThrowIfFailed(UInt64ToUInt(m_vertexBuffer.resource->GetDesc().Width / sizeof(Vertex), &geometryDesc.Triangles.VertexCount));
     geometryDesc.Triangles.VertexBuffer.StartAddress = m_vertexBuffer.resource->GetGPUVirtualAddress();
     geometryDesc.Triangles.VertexBuffer.StrideInBytes = sizeof(Vertex);
 
@@ -584,7 +587,7 @@ UINT D3D12Renderer::AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescripto
 }
 
 // Create SRV for a buffer.
-UINT D3D12Renderer::CreateBufferSRV(D3D12Buffer* buffer, UINT numElements, UINT elementSize)
+UINT D3D12Renderer::CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize)
 {
     auto device = m_device->GetD3DDevice();
 
@@ -592,7 +595,7 @@ UINT D3D12Renderer::CreateBufferSRV(D3D12Buffer* buffer, UINT numElements, UINT 
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
     srvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srvDesc.Buffer.NumElements = numElements;
+    ThrowIfFailed(SizeTToUInt(numElements, &srvDesc.Buffer.NumElements), "Buffer exceeds the Direct3D SRV element limit.\n");
     if (elementSize == 0)
     {
         srvDesc.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -997,17 +1000,18 @@ void D3D12Renderer::createPostProcessingPipeline()
 
     // Instead of a full screen quad we use a triangle thats twice the width and height
     // of the screen, then double the UVs so they're 0-1 over the area of the screen.
-    std::vector<QuadVertex> vertices;
-    vertices.push_back({ XMFLOAT3(-1.0f,  1.0f, 0.0f), XMFLOAT2(0.0f, 0.0f) }); // Top Left
-    vertices.push_back({ XMFLOAT3( 3.0f,  1.0f, 0.0f), XMFLOAT2(2.0f, 0.0f) }); // Top Right
-    vertices.push_back({ XMFLOAT3(-1.0f, -3.0f, 0.0f), XMFLOAT2(0.0f, 2.0f) }); // Bottom Left
+    QuadVertex vertices[] = {
+        { XMFLOAT3(-1.0f,  1.0f, 0.0f), XMFLOAT2(0.0f, 0.0f) }, // Top Left
+        { XMFLOAT3( 3.0f,  1.0f, 0.0f), XMFLOAT2(2.0f, 0.0f) }, // Top Right
+        { XMFLOAT3(-1.0f, -3.0f, 0.0f), XMFLOAT2(0.0f, 2.0f) }, // Bottom Left
+    };
 
-    AllocateUploadBuffer(device, &vertices[0], sizeof(QuadVertex) * vertices.size(), &m_quadVertexBuffer.resource);
-    CreateBufferSRV(&m_quadVertexBuffer, vertices.size(), sizeof(QuadVertex));
+    AllocateUploadBuffer(device, vertices, sizeof(vertices), &m_quadVertexBuffer.resource);
+    CreateBufferSRV(&m_quadVertexBuffer, _countof(vertices), sizeof(QuadVertex));
 
     m_quadVertexBufferView.BufferLocation = m_quadVertexBuffer.resource->GetGPUVirtualAddress();
     m_quadVertexBufferView.StrideInBytes = sizeof(QuadVertex);
-    m_quadVertexBufferView.SizeInBytes = vertices.size() * sizeof(QuadVertex);
+    m_quadVertexBufferView.SizeInBytes = sizeof(vertices);
 }
 
 // Copy the raytracing output to the backbuffer.

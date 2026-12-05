@@ -11,7 +11,6 @@ using namespace toyraygun;
 #include "engine/D3D12/D3D12Renderer.h"
 
 #include <shlobj.h>
-#include <strsafe.h>
 #else
 #include "engine/Metal/MetalShader.h"
 #include "engine/Metal/MetalRenderer.h"
@@ -121,49 +120,43 @@ void Engine::pollEvents()
 }
 
 #ifdef PLATFORM_WINDOWS
-static std::string GetLatestWinPixGpuCapturerPath()
+static std::wstring GetLatestWinPixGpuCapturerPath()
 {
     LPWSTR programFilesPath = nullptr;
-    SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, NULL, &programFilesPath);
-
-    std::wstring pixSearchPathW = programFilesPath + std::wstring(L"\\Microsoft PIX\\*");
-
-    const std::string pixSearchPath(pixSearchPathW.begin(), pixSearchPathW.end());
-
-    WIN32_FIND_DATA findData;
-    bool foundPixInstallation = false;
-    char newestVersionFound[MAX_PATH];
-
-    HANDLE hFind = FindFirstFile(pixSearchPath.c_str(), &findData);
-    if (hFind != INVALID_HANDLE_VALUE)
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, nullptr, &programFilesPath);
+    if (FAILED(result))
     {
-        do
+        CoTaskMemFree(programFilesPath);
+        return {};
+    }
+
+    const std::wstring pixDirectory = std::wstring(programFilesPath) + L"\\Microsoft PIX\\";
+    CoTaskMemFree(programFilesPath);
+
+    WIN32_FIND_DATAW findData;
+    const HANDLE findHandle = FindFirstFileW((pixDirectory + L"*").c_str(), &findData);
+    if (findHandle == INVALID_HANDLE_VALUE)
+    {
+        return {};
+    }
+
+    std::wstring newestVersion;
+    do
+    {
+        if ((findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && findData.cFileName[0] != L'.' &&
+            newestVersion < findData.cFileName)
         {
-            if (((findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == FILE_ATTRIBUTE_DIRECTORY) &&
-                (findData.cFileName[0] != '.'))
-            {
-                if (!foundPixInstallation || strcmp(newestVersionFound, findData.cFileName) <= 0)
-                {
-                    foundPixInstallation = true;
-                    StringCchCopy(newestVersionFound, _countof(newestVersionFound), findData.cFileName);
-                }
-            }
-        } while (FindNextFile(hFind, &findData) != 0);
-    }
+            newestVersion = findData.cFileName;
+        }
+    } while (FindNextFileW(findHandle, &findData));
+    FindClose(findHandle);
 
-    FindClose(hFind);
-
-    if (!foundPixInstallation)
+    if (newestVersion.empty())
     {
-        // TODO: Error, no PIX installation found
+        return {};
     }
 
-    char output[MAX_PATH];
-    StringCchCopy(output, pixSearchPath.length(), pixSearchPath.data());
-    StringCchCat(output, MAX_PATH, &newestVersionFound[0]);
-    StringCchCat(output, MAX_PATH, "\\WinPixGpuCapturer.dll");
-
-    return &output[0];
+    return pixDirectory + newestVersion + L"\\WinPixGpuCapturer.dll";
 }
 #endif
 
@@ -172,9 +165,13 @@ void Engine::initPIXDebugger()
 #ifdef PLATFORM_WINDOWS
     // Check to see if a copy of WinPixGpuCapturer.dll has already been injected into the application.
     // This may happen if the application is launched through the PIX UI. 
-    if (GetModuleHandle("WinPixGpuCapturer.dll") == 0)
+    if (GetModuleHandleW(L"WinPixGpuCapturer.dll") == nullptr)
     {
-        LoadLibrary(GetLatestWinPixGpuCapturerPath().c_str());
+        const std::wstring capturerPath = GetLatestWinPixGpuCapturerPath();
+        if (!capturerPath.empty())
+        {
+            LoadLibraryW(capturerPath.c_str());
+        }
     }
 #endif
 }

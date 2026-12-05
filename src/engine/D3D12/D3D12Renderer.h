@@ -145,5 +145,5 @@ private:
     void BuildShaderTables();
     void UpdateForSizeChange(UINT clientWidth, UINT clientHeight);
     UINT AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);
-    UINT CreateBufferSRV(D3D12Buffer* buffer, UINT numElements, UINT elementSize);
+    UINT CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize);
 };
