@@ -22,7 +22,6 @@
 #include <DirectXMath.h>
 #include <memory>
 
-#include <atlbase.h>
 #include <wrl.h>
 using Microsoft::WRL::ComPtr;
 

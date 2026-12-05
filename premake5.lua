@@ -1,4 +1,5 @@
 local pkgconfig = require 'pkgconfig'
+local addExternalIncludeDirs = externalincludedirs or sysincludedirs
 
 local LIB_DIR = "lib/"
 local RUNTIME_DIR = "runtime/"
@@ -45,7 +46,7 @@ project "ToyRaygun"
         "NOMINMAX"
     }
 
-    sysincludedirs {
+    addExternalIncludeDirs {
         path.join(LIB_DIR, "bx/include/")  
     }
 
@@ -104,7 +105,11 @@ project "ToyRaygun"
         }
 
     filter { "files:**.hlsl" }
-        flags "ExcludeFromBuild"
+        if excludefrombuild then
+            excludefrombuild "On"
+        else
+            flags "ExcludeFromBuild"
+        end
 
     filter "system:macosx"
         files {

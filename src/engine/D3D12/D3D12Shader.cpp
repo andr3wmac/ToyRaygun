@@ -1,8 +1,8 @@
 #include "D3D12Shader.h"
 #include <iostream>
 
-CComPtr<IDxcLibrary> D3D12Shader::m_library = nullptr;
-CComPtr<IDxcCompiler> D3D12Shader::m_compiler = nullptr;
+ComPtr<IDxcLibrary> D3D12Shader::m_library;
+ComPtr<IDxcCompiler> D3D12Shader::m_compiler;
 
 D3D12Shader::D3D12Shader()
 {
@@ -10,29 +10,29 @@ D3D12Shader::D3D12Shader()
 
     if (m_library == nullptr)
     {
-        HRESULT hr = DxcCreateInstance(CLSID_DxcLibrary, IID_PPV_ARGS(&m_library));
+        HRESULT hr = DxcCreateInstance(CLSID_DxcLibrary, IID_PPV_ARGS(m_library.GetAddressOf()));
         //if(FAILED(hr)) Handle error...
     }
 
     if (m_compiler == nullptr)
     {
-        HRESULT hr = DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&m_compiler));
+        HRESULT hr = DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(m_compiler.GetAddressOf()));
         //if(FAILED(hr)) Handle error...
     }
 }
 
 bool D3D12Shader::compileBlob(int blobIndex, std::wstring sourceName, std::wstring entryPoint, std::wstring targetProfile)
 {
-    CComPtr<IDxcOperationResult> result;
-    HRESULT hr = hr = m_compiler->Compile(
-        m_sourceBlob,          // pSource
-        sourceName.c_str(),    // pSourceName
-        entryPoint.c_str(),    // pEntryPoint
-        targetProfile.c_str(), // pTargetProfile
-        NULL, 0,               // pArguments, argCount
-        NULL, 0,               // pDefines, defineCount
-        NULL,                  // pIncludeHandler
-        &result);              // ppResult
+    ComPtr<IDxcOperationResult> result;
+    HRESULT hr = m_compiler->Compile(
+        m_sourceBlob.Get(),     // pSource
+        sourceName.c_str(),     // pSourceName
+        entryPoint.c_str(),     // pEntryPoint
+        targetProfile.c_str(),  // pTargetProfile
+        NULL, 0,                // pArguments, argCount
+        NULL, 0,                // pDefines, defineCount
+        NULL,                   // pIncludeHandler
+        result.GetAddressOf()); // ppResult
 
     if (SUCCEEDED(hr))
     {
@@ -43,8 +43,8 @@ bool D3D12Shader::compileBlob(int blobIndex, std::wstring sourceName, std::wstri
     {
         if (result)
         {
-            CComPtr<IDxcBlobEncoding> errorsBlob;
-            hr = result->GetErrorBuffer(&errorsBlob);
+            ComPtr<IDxcBlobEncoding> errorsBlob;
+            hr = result->GetErrorBuffer(errorsBlob.GetAddressOf());
             if (SUCCEEDED(hr) && errorsBlob)
             {
                 OutputDebugString("Shader compilation failed.");
@@ -56,7 +56,7 @@ bool D3D12Shader::compileBlob(int blobIndex, std::wstring sourceName, std::wstri
         return false;
     }
 
-    result->GetResult(&m_compiledBlobs[blobIndex]);
+    result->GetResult(m_compiledBlobs[blobIndex].ReleaseAndGetAddressOf());
     return true;
 }
 
@@ -64,7 +64,7 @@ bool D3D12Shader::compile(ShaderType type)
 {
     std::string sourceString = m_sourceText.str();
     HRESULT hr = m_library->CreateBlobWithEncodingOnHeapCopy(sourceString.c_str(), sourceString.length(),
-        CP_UTF8, &m_sourceBlob);
+        CP_UTF8, m_sourceBlob.ReleaseAndGetAddressOf());
 
     if (FAILED(hr))
     {
@@ -145,5 +145,5 @@ size_t D3D12Shader::getBufferSize(ShaderFunctionType type)
 
 void* D3D12Shader::getCompiledShader(ShaderFunctionType type)
 {
-    return m_compiledBlobs[(int)type];
+    return m_compiledBlobs[(int)type].Get();
 }

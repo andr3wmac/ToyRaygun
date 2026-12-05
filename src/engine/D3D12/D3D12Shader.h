@@ -8,25 +8,22 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <DirectXMath.h>
+#include <dxcapi.h>
 #include <memory>
 #include <vector>
 
-#include <atlbase.h>
-#include <wrl.h>
-
 using Microsoft::WRL::ComPtr;
-#include <dxcapi.h>
 
 using namespace toyraygun;
 
 class D3D12Shader : public toyraygun::Shader
 {
 protected:
-    static CComPtr<IDxcLibrary> m_library;
-    static CComPtr<IDxcCompiler> m_compiler;
+    static ComPtr<IDxcLibrary> m_library;
+    static ComPtr<IDxcCompiler> m_compiler;
 
-    CComPtr<IDxcBlobEncoding> m_sourceBlob;
-    std::vector<CComPtr<IDxcBlob>> m_compiledBlobs;
+    ComPtr<IDxcBlobEncoding> m_sourceBlob;
+    std::vector<ComPtr<IDxcBlob>> m_compiledBlobs;
 
     bool compileBlob(int blobIndex, std::wstring sourceName, std::wstring entryPoint, std::wstring targetProfile);
 
