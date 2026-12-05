@@ -38,6 +38,8 @@ ToyRaygun [--backend <name>] [--output <file.png>] [--frames <count>]
 - [bx](https://github.com/bkaradzic/bx) as base library for math, etc.
 - [SDL2](https://www.libsdl.org/) for windowing and input.
 - [stb](https://github.com/nothings/stb) for image I/O.
+- [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) (v1.9.2609) compiles the HLSL shaders to DXIL for D3D12 and SPIR-V for Vulkan.
+- [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers), [volk](https://github.com/zeux/volk) (vulkan-sdk-1.4.363.0) and [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (v3.5.0) for Vulkan.
 
 # Screenshots
 
