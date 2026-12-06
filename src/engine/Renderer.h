@@ -56,6 +56,8 @@ namespace toyraygun
             int m_height;
             float m_aspectRatio;
 
+            void setViewportSize(int width, int height);
+
             // Camera
             bx::Vec3 m_eye;
             bx::Vec3 m_up;
@@ -77,6 +79,9 @@ namespace toyraygun
             virtual bool init();
             virtual void destroy();
             virtual void loadScene(Scene* scene);
+
+            // Apply window changes before building the UI. Returns false when the window can't be drawn.
+            virtual bool prepareWindowFrame();
 
             // Backends call the base version at the start of each frame they actually render, before
             // filling uniforms. It sets the frame index and sample count.

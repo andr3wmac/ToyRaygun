@@ -437,32 +437,31 @@ void D3D12Device::SetWindow(HWND window, int width, int height)
     m_outputSize.left = m_outputSize.top = 0;
     m_outputSize.right = width;
     m_outputSize.bottom = height;
+
+    RECT clientSize = {};
+    if (window && GetClientRect(window, &clientSize) && clientSize.right > 0 && clientSize.bottom > 0)
+    {
+        m_outputSize = clientSize;
+    }
 }
 
-// This method is called when the Win32 window changes size.
-// It returns true if window size change was applied.
-bool D3D12Device::WindowSizeChanged(int width, int height, bool minimized)
+// Returns true when the swap chain has been resized to the current client area.
+bool D3D12Device::UpdateWindowSize()
 {
-    m_isWindowVisible = !minimized;
-
-    if (minimized || width == 0 || height == 0)
+    if (IsHeadless())
     {
         return false;
     }
 
-    RECT newRc;
-    newRc.left = newRc.top = 0;
-    newRc.right = width;
-    newRc.bottom = height;
-    if (newRc.left == m_outputSize.left
-        && newRc.top == m_outputSize.top
-        && newRc.right == m_outputSize.right
-        && newRc.bottom == m_outputSize.bottom)
+    RECT clientSize = {};
+    m_isWindowVisible = !IsIconic(m_window) && GetClientRect(m_window, &clientSize)
+        && clientSize.right > 0 && clientSize.bottom > 0;
+    if (!m_isWindowVisible || EqualRect(&clientSize, &m_outputSize))
     {
         return false;
     }
 
-    m_outputSize = newRc;
+    m_outputSize = clientSize;
     CreateWindowSizeDependentResources();
     return true;
 }

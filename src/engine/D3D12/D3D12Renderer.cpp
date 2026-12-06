@@ -65,6 +65,8 @@ bool D3D12Renderer::init()
     }
 
     m_device->SetWindow(window, m_width, m_height);
+    const RECT outputSize = m_device->GetOutputSize();
+    setViewportSize(outputSize.right, outputSize.bottom);
     m_device->InitializeDXGIAdapter();
 
     // Without DXR the renderer still works, it just has to trace rays in software.
@@ -123,9 +125,6 @@ void D3D12Renderer::loadScene(toyraygun::Scene* scene)
 
     // Create a heap for descriptors.
     CreateDescriptorHeap();
-
-    // Load random tex
-    createRandomTexture();
 
     // Build geometry to be used in the sample.
     BuildGeometry(scene);
@@ -480,12 +479,6 @@ void D3D12Renderer::BuildShaderTables()
     }
 }
 
-// Update the application state with the new resolution.
-void D3D12Renderer::UpdateForSizeChange(UINT width, UINT height)
-{
-    //DXSample::UpdateForSizeChange(width, height);
-}
-
 void D3D12Renderer::createOutputTextures()
 {
     createTexture(m_raytracingOutput, DXGI_FORMAT_R32G32B32A32_FLOAT);
@@ -496,6 +489,7 @@ void D3D12Renderer::createOutputTextures()
 // Create resources that are dependent on the size of the main window.
 void D3D12Renderer::CreateWindowSizeDependentResources()
 {
+    createRandomTexture();
     createOutputTextures();
     updateUniforms();
 }
@@ -506,7 +500,9 @@ void D3D12Renderer::ReleaseWindowSizeDependentResources()
     m_raytracingOutput.resource.Reset();
     m_accumulateOutput.resource.Reset();
     m_postProcessingOutput.resource.Reset();
-    //m_randomTexture.Reset();
+    m_randomTexture.resource.Reset();
+    m_captureReadback.Reset();
+    m_captureRecorded = false;
 }
 
 // Release all resources that depend on the device.
@@ -534,6 +530,7 @@ void D3D12Renderer::ReleaseDeviceDependentResources()
     m_bottomLevelAccelerationStructure.Reset();
     m_topLevelAccelerationStructure.Reset();
 
+    m_randomTexture.Reset();
     m_raytracingOutput.Reset();
     m_accumulateOutput.Reset();
     m_postProcessingOutput.Reset();
@@ -551,6 +548,21 @@ void D3D12Renderer::RecreateD3D()
         // Do nothing, currently attached adapter is unresponsive.
     }
     m_device->HandleDeviceLost();
+}
+
+bool D3D12Renderer::prepareWindowFrame()
+{
+    if (m_device->UpdateWindowSize())
+    {
+        // The device has finished prior GPU work, so the textures and their descriptors can be replaced.
+        const RECT outputSize = m_device->GetOutputSize();
+        setViewportSize(outputSize.right, outputSize.bottom);
+        updateCamera();
+        ReleaseWindowSizeDependentResources();
+        CreateWindowSizeDependentResources();
+    }
+
+    return m_device->IsWindowVisible();
 }
 
 // Render the scene.
@@ -605,7 +617,7 @@ void D3D12Renderer::recordCapture()
     UINT64 readbackSize = 0;
     device->GetCopyableFootprints(&renderTargetDesc, 0, 1, 0, &m_captureFootprint, nullptr, nullptr, &readbackSize);
 
-    // The output size is fixed, so the readback buffer is created once and reused.
+    // Reuse the readback buffer until the output size changes.
     if (!m_captureReadback)
     {
         CD3DX12_HEAP_PROPERTIES readbackHeapProperties(D3D12_HEAP_TYPE_READBACK);
@@ -648,7 +660,10 @@ bool D3D12Renderer::readCapture(std::vector<uint8_t>& rgbaOut)
     const size_t rowBytes = (size_t)footprint.Width * 4;
     rgbaOut.resize(rowBytes * footprint.Height);
 
-    D3D12_RANGE readRange = { (SIZE_T)m_captureFootprint.Offset, (SIZE_T)(m_captureFootprint.Offset + (UINT64)footprint.RowPitch * footprint.Height) };
+    const size_t offset = (size_t)m_captureFootprint.Offset;
+    // The footprint allocates padding between rows, but the last row ends at its pixel data.
+    const size_t end = offset + (size_t)(footprint.Height - 1) * footprint.RowPitch + rowBytes;
+    D3D12_RANGE readRange = { offset, end };
     uint8_t* mappedData = nullptr;
     ThrowIfFailed(m_captureReadback->Map(0, &readRange, reinterpret_cast<void**>(&mappedData)));
 
@@ -680,25 +695,11 @@ void D3D12Renderer::destroy()
     ReleaseWindowSizeDependentResources();
     ReleaseDeviceDependentResources();
 
-    // Releases the swap chain, queue and device. Resources not covered above (random texture,
-    // post processing pipeline, ...) still hold device references until the renderer is deleted,
+    // Releases the swap chain, queue and device. Resources not covered above (e.g. the
+    // post processing pipeline) still hold device references until the renderer is deleted,
     // which is when the device is actually freed.
     m_device.reset();
 }
-
-// Handle OnSizeChanged message event.
-/*void D3D12Renderer::OnSizeChanged(UINT width, UINT height, bool minimized)
-{
-    if (!m_deviceResources->WindowSizeChanged(width, height, minimized))
-    {
-        return;
-    }
-
-    UpdateForSizeChange(width, height);
-
-    ReleaseWindowSizeDependentResources();
-    CreateWindowSizeDependentResources();
-}*/
 
 // Allocate a descriptor and return its index. 
 // If the passed descriptorIndexToUse is valid, it will be used instead of allocating a new one.
@@ -741,58 +742,43 @@ UINT D3D12Renderer::CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UIN
     return descriptorIndex;
 }
 
-// Create 2d texture with random values for noise
+// Create the per-pixel random texture used by the raytracing shaders.
 void D3D12Renderer::createRandomTexture()
 {
     auto device = m_device->GetD3DDevice();
     auto commandList = m_device->GetCommandList();
-    auto backbufferFormat = m_device->GetBackBufferFormat();
     auto commandAllocator = m_device->GetCommandAllocator();
 
-    // Reset the command list for the random texture construction.
-    commandList->Reset(commandAllocator, nullptr);
+    // Previous GPU work has completed before creating the window-size dependent resources.
+    ThrowIfFailed(commandAllocator->Reset());
+    ThrowIfFailed(commandList->Reset(commandAllocator, nullptr));
 
-    toyraygun::Texture randomTex = Texture::generateRandomTexture(m_width, m_height, 4);
-
-    // Create the output resource. The dimensions and format should match the swap-chain.
-    auto uavDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_UINT, randomTex.getWidth(), randomTex.getHeight(), 1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-
-    auto defaultHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+    const auto uavDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_UINT, m_width, m_height, 1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    const auto defaultHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
     ThrowIfFailed(device->CreateCommittedResource(
-        &defaultHeapProperties, 
-        D3D12_HEAP_FLAG_NONE, 
-        &uavDesc, 
-        D3D12_RESOURCE_STATE_COPY_DEST,
-        nullptr, 
-        IID_PPV_ARGS(&m_randomTexture.resource)));
+        &defaultHeapProperties, D3D12_HEAP_FLAG_NONE, &uavDesc, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&m_randomTexture.resource)));
     NAME_D3D12_OBJECT(m_randomTexture.resource);
 
-    // Generate Random Texture
-    {
-        const UINT subresourceCount = uavDesc.DepthOrArraySize * uavDesc.MipLevels;
-        UINT64 uploadBufferSize = GetRequiredIntermediateSize(m_randomTexture.resource.Get(), 0, subresourceCount);
-        const auto uploadHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-        const auto uploadBufferDesc = CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize);
-        ThrowIfFailed(device->CreateCommittedResource(
-            &uploadHeapProperties,
-            D3D12_HEAP_FLAG_NONE,
-            &uploadBufferDesc,
-            D3D12_RESOURCE_STATE_GENERIC_READ,
-            nullptr,
-            IID_PPV_ARGS(&m_randomTextureUpload)));
+    ComPtr<ID3D12Resource> uploadBuffer;
+    const UINT64 uploadBufferSize = GetRequiredIntermediateSize(m_randomTexture.resource.Get(), 0, 1);
+    const auto uploadHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+    const auto uploadBufferDesc = CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize);
+    ThrowIfFailed(device->CreateCommittedResource(
+        &uploadHeapProperties, D3D12_HEAP_FLAG_NONE, &uploadBufferDesc, D3D12_RESOURCE_STATE_GENERIC_READ,
+        nullptr, IID_PPV_ARGS(&uploadBuffer)));
 
-        // Copy data to the intermediate upload heap and then schedule a copy 
-        // from the upload heap to the Texture2D.
-        D3D12_SUBRESOURCE_DATA textureData = {};
-        textureData.pData = randomTex.getBufferPointer();
-        textureData.RowPitch = randomTex.getBufferStride();
-        textureData.SlicePitch = randomTex.getBufferSize();
+    Texture randomTex = Texture::generateRandomTexture(m_width, m_height, 4);
+    D3D12_SUBRESOURCE_DATA textureData = {};
+    textureData.pData = randomTex.getBufferPointer();
+    textureData.RowPitch = randomTex.getBufferStride();
+    textureData.SlicePitch = randomTex.getBufferSize();
+    UpdateSubresources(commandList, m_randomTexture.resource.Get(), uploadBuffer.Get(), 0, 0, 1, &textureData);
+    randomTex.destroy();
 
-        UpdateSubresources(commandList, m_randomTexture.resource.Get(), m_randomTextureUpload.Get(), 0, 0, subresourceCount, &textureData);
-        const auto textureBarrier = CD3DX12_RESOURCE_BARRIER::Transition(
-            m_randomTexture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        commandList->ResourceBarrier(1, &textureBarrier);
-    }
+    const auto textureBarrier = CD3DX12_RESOURCE_BARRIER::Transition(
+        m_randomTexture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    commandList->ResourceBarrier(1, &textureBarrier);
 
     D3D12_CPU_DESCRIPTOR_HANDLE uavDescriptorHandle;
     m_randomTexture.uavHeapIndex = AllocateDescriptor(&uavDescriptorHandle, m_randomTexture.uavHeapIndex);
@@ -801,21 +787,8 @@ void D3D12Renderer::createRandomTexture()
     device->CreateUnorderedAccessView(m_randomTexture.resource.Get(), nullptr, &UAVDesc, uavDescriptorHandle);
     m_randomTexture.uavGPUHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(m_descriptorHeap->GetGPUDescriptorHandleForHeapStart(), m_randomTexture.uavHeapIndex, m_descriptorSize);
 
-    // Describe and create a SRV for the texture.
-    /*D3D12_CPU_DESCRIPTOR_HANDLE srvDescriptorHandle;
-    m_randomTexture.srvHeapIndex = AllocateDescriptor(&srvDescriptorHandle, m_randomTexture.srvHeapIndex);
-    D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-    srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srvDesc.Format = DXGI_FORMAT_R32_UINT;
-    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    srvDesc.Texture2D.MipLevels = 1;
-    device->CreateShaderResourceView(m_randomTexture.resource.Get(), &srvDesc, srvDescriptorHandle);
-    m_randomTexture.srvGPUHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(m_descriptorHeap->GetGPUDescriptorHandleForHeapStart(), m_randomTexture.srvHeapIndex, m_descriptorSize);*/
-
-    // Kick off acceleration structure construction.
     m_device->ExecuteCommandList();
-
-    // Wait for GPU to finish as the locally created temporary GPU resources will get released once we go out of scope.
+    // Keep the upload buffer alive until the texture copy has finished.
     m_device->WaitForGpu();
 }
 

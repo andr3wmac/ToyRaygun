@@ -39,6 +39,7 @@ class D3D12Renderer : public toyraygun::Renderer
         virtual void loadScene(toyraygun::Scene* scene);
 
         // Rendering
+        bool prepareWindowFrame() override;
         virtual void renderFrame();
         virtual void beginImGuiFrame();
 
@@ -98,7 +99,6 @@ class D3D12Renderer : public toyraygun::Renderer
 
         // Raytracing input
         D3D12Texture m_randomTexture;
-        ComPtr<ID3D12Resource> m_randomTextureUpload;
 
         // Raytracing output
         D3D12Texture m_raytracingOutput;
@@ -170,7 +170,6 @@ class D3D12Renderer : public toyraygun::Renderer
         void BuildGeometry(toyraygun::Scene* scene);
         void BuildAccelerationStructures();
         void BuildShaderTables();
-        void UpdateForSizeChange(UINT clientWidth, UINT clientHeight);
         UINT AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);
         UINT CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize);
 };

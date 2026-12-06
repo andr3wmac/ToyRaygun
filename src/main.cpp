@@ -347,7 +347,7 @@ int main (int argc, char *args[])
 
     Uint64 lastTime = SDL_GetPerformanceCounter();
 
-    for (int frame = 0; frameCount == 0 || frame < frameCount; ++frame)
+    for (int frame = 0; frameCount == 0 || frame < frameCount;)
     {
         if (!headless)
         {
@@ -361,6 +361,12 @@ int main (int argc, char *args[])
             const Uint64 now = SDL_GetPerformanceCounter();
             const float deltaSeconds = bx::min((float)(now - lastTime) / (float)SDL_GetPerformanceFrequency(), 0.1f);
             lastTime = now;
+
+            if (!renderer->prepareWindowFrame())
+            {
+                SDL_Delay(10);
+                continue;
+            }
 
             // Any camera change restarts accumulation (Renderer::updateCamera()).
             if (camera.update(engine, deltaSeconds))
@@ -384,6 +390,7 @@ int main (int argc, char *args[])
         }
 
         renderer->renderFrame();
+        ++frame;
 
         if (requestedSettings != activeSettings)
         {

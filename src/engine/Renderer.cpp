@@ -42,12 +42,16 @@ const char* Renderer::getRaytracingModeName(RaytracingMode mode)
 bool Renderer::init()
 {
     Engine* engine = Engine::instance();
-    
-    m_width = engine->getWidth();
-    m_height = engine->getHeight();
-    m_aspectRatio = float(m_width) / float(m_height);
+    setViewportSize(engine->getWidth(), engine->getHeight());
 
 	return false;
+}
+
+void Renderer::setViewportSize(int width, int height)
+{
+    m_width = width;
+    m_height = height;
+    m_aspectRatio = float(width) / float(height);
 }
 
 void Renderer::destroy()
@@ -76,6 +80,11 @@ Shader* Renderer::getShader(std::string path)
     }
 
     return nullptr;
+}
+
+bool Renderer::prepareWindowFrame()
+{
+    return true;
 }
 
 void Renderer::renderFrame()

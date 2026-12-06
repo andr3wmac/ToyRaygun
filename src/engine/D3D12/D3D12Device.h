@@ -48,7 +48,7 @@ class D3D12Device
         void CreateWindowSizeDependentResources();
         // Pass a null window to render headless into offscreen targets instead of a swap chain.
         void SetWindow(HWND window, int width, int height);
-        bool WindowSizeChanged(int width, int height, bool minimized);
+        bool UpdateWindowSize();
         void HandleDeviceLost();
         void RegisterDeviceNotify(IDeviceNotify* deviceNotify) 
         { 

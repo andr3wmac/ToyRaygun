@@ -265,7 +265,11 @@ bool Engine::createWindow(int x, int y)
 {
     // Vulkan needs SDL_WINDOW_VULKAN to create a surface.
     Uint32 windowFlags = SDL_WINDOW_ALLOW_HIGHDPI;
-    if (m_backend == RenderBackend::Vulkan)
+    if (m_backend == RenderBackend::D3D12)
+    {
+        windowFlags |= SDL_WINDOW_RESIZABLE;
+    }
+    else if (m_backend == RenderBackend::Vulkan)
     {
         windowFlags |= SDL_WINDOW_VULKAN;
     }
@@ -361,6 +365,15 @@ bool Engine::setBackend(RenderBackend backend)
     int x = 0;
     int y = 0;
     SDL_GetWindowPosition(m_window, &x, &y);
+
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSize(m_window, &width, &height);
+    if (width > 0 && height > 0)
+    {
+        m_width = width;
+        m_height = height;
+    }
 
     setMouseLook(false);
     if (m_imguiEnabled)
