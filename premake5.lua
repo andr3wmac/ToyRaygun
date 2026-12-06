@@ -193,16 +193,16 @@ project "ToyRaygun"
             "QuartzCore.framework",     
         }
 
-    -- The Metal renderer uses manual retain/release, but ImGui's Metal backend is written for ARC
-    -- (it never releases what it allocates), so enable ARC for that one file.
-    filter { "system:macosx", "files:**/imgui_impl_metal.mm" }
-        buildoptions { "-fobjc-arc" }
-
-    -- use if statement so these functions won't be called at all on windows.
+    -- Query SDL2 only on macOS hosts and apply it to the whole macOS target.
     if os.host() == "macosx" then
         pkgconfig.add_includes("sdl2")
         pkgconfig.add_links("sdl2")
     end
+
+    -- The Metal renderer uses manual retain/release, but ImGui's Metal backend is written for ARC
+    -- (it never releases what it allocates), so enable ARC for that one file.
+    filter { "system:macosx", "files:**/imgui_impl_metal.mm" }
+        buildoptions { "-fobjc-arc" }
 
     filter "system:linux"
         includedirs { "/usr/include/SDL2" }
