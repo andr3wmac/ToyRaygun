@@ -26,6 +26,8 @@
 #include <wrl.h>
 using Microsoft::WRL::ComPtr;
 
+struct ImGui_ImplDX12_InitInfo;
+
 class D3D12Renderer : public toyraygun::Renderer
 {
     public:
@@ -38,6 +40,7 @@ class D3D12Renderer : public toyraygun::Renderer
 
         // Rendering
         virtual void renderFrame();
+        virtual void beginImGuiFrame();
 
         // Capture
         virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
@@ -134,6 +137,20 @@ class D3D12Renderer : public toyraygun::Renderer
         bool m_captureRecorded;
 
         void recordCapture();
+
+        // Dear ImGui. It gets its own shader visible SRV heap, bound just for its draw. Since 1.92 the
+        // backend creates and destroys textures (e.g. the font atlas as glyphs are added) and asks for
+        // descriptors through callbacks, served from a free list over this heap.
+        static const UINT kImGuiSrvHeapSize = 16;
+        ComPtr<ID3D12DescriptorHeap> m_imguiSrvHeap;
+        UINT m_imguiSrvDescriptorSize;
+        std::vector<UINT> m_imguiFreeSrvs;
+
+        bool initImGui();
+        void shutdownImGui();
+        void renderImGui();
+        static void allocImGuiSrv(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* outCpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE* outGpuHandle);
+        static void freeImGuiSrv(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE gpuHandle);
 
         void createRandomTexture();
         void updateUniforms();

@@ -9,6 +9,7 @@
 using namespace toyraygun;
 
 #include <bx/math.h>
+#include <imgui.h>
 #include <iostream>
 #include <string>
 #include <cstdlib>
@@ -37,6 +38,22 @@ static void printUsage(const char* exeName)
         }
     }
     std::cout << std::endl;
+}
+
+static void drawUI(Engine* engine, Renderer* renderer)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+
+    ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    if (ImGui::Begin("Toy Raygun", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::Text("Backend: %s", Engine::getBackendName(engine->getBackend()));
+        ImGui::Text("Resolution: %d x %d", renderer->getWidth(), renderer->getHeight());
+        ImGui::Text("Frames accumulated: %d", renderer->getFrameIndex());
+        ImGui::Text("Frame time: %.2f ms (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
+    }
+    ImGui::End();
 }
 
 int main (int argc, char *args[])
@@ -198,6 +215,14 @@ int main (int argc, char *args[])
             {
                 break;
             }
+        }
+
+        if (engine->isImGuiEnabled())
+        {
+            renderer->beginImGuiFrame();
+            engine->beginImGuiFrame();
+            drawUI(engine, renderer);
+            engine->endImGuiFrame();
         }
 
         // Capture the last frame when rendering to a file.

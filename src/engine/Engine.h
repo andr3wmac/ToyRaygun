@@ -52,6 +52,7 @@ namespace toyraygun
             int m_height;
             bool m_quit;
             bool m_headless;
+            bool m_imguiEnabled;
             SDL_Window* m_window;
             SDL_Renderer* m_renderer;
 
@@ -86,6 +87,12 @@ namespace toyraygun
             virtual int getHeight();
             virtual bool hasQuit();
             virtual void pollEvents();
+
+            // Dear ImGui frame, only valid when isImGuiEnabled(). Build the UI between these, after
+            // the renderer's beginImGuiFrame() and before its renderFrame().
+            bool isImGuiEnabled() { return m_imguiEnabled; }
+            void beginImGuiFrame();
+            void endImGuiFrame();
 
             // nullptr when headless.
             SDL_Window* getWindow() { return m_window; }

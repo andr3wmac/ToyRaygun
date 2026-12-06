@@ -13,6 +13,8 @@
 #include "engine/Texture.h"
 
 #include <bx/math.h>
+#include <imgui.h>
+#include <imgui_impl_dx12.h>
 #include <intsafe.h>
 #include <SDL_syswm.h>
 
@@ -23,7 +25,8 @@ const wchar_t* D3D12Renderer::kShadowHitGroupName = L"ShadowHitGroup";
 
 D3D12Renderer::D3D12Renderer() :
     m_captureFootprint{},
-    m_captureRecorded(false)
+    m_captureRecorded(false),
+    m_imguiSrvDescriptorSize(0)
 {
 
 }
@@ -71,6 +74,12 @@ bool D3D12Renderer::init()
 
     m_device->CreateDeviceResources();
     m_device->CreateWindowSizeDependentResources();
+
+    if (toyraygun::Engine::instance()->isImGuiEnabled() && !initImGui())
+    {
+        OutputDebugString("ERROR: Failed to initialize the ImGui D3D12 backend.\n");
+        return false;
+    }
 
     return true;
 }
@@ -642,6 +651,8 @@ void D3D12Renderer::destroy()
     // Let GPU finish before releasing D3D resources.
     m_device->WaitForGpu();
 
+    shutdownImGui();
+
     ReleaseWindowSizeDependentResources();
     ReleaseDeviceDependentResources();
 }
@@ -1142,9 +1153,126 @@ void D3D12Renderer::performPostProcessing()
     commandList->IASetVertexBuffers(0, 1, &m_quadVertexBufferView);
     commandList->DrawInstanced(3, 1, 0, 0);
 
+    // UI on top, while the back buffer is still bound as the render target.
+    renderImGui();
+
     // Switch accumulate back to UAV and indicate that the back buffer will now be used to present.
     D3D12_RESOURCE_BARRIER postDrawBarriers[2];
     postDrawBarriers[0] = CD3DX12_RESOURCE_BARRIER::Transition(m_accumulateOutput.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     postDrawBarriers[1] = CD3DX12_RESOURCE_BARRIER::Transition(renderTarget, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     commandList->ResourceBarrier(ARRAYSIZE(postDrawBarriers), postDrawBarriers);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dear ImGui
+// ---------------------------------------------------------------------------------------------
+
+bool D3D12Renderer::initImGui()
+{
+    auto device = m_device->GetD3DDevice();
+
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc = {};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    heapDesc.NumDescriptors = kImGuiSrvHeapSize;
+    heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_imguiSrvHeap))))
+    {
+        return false;
+    }
+    NAME_D3D12_OBJECT(m_imguiSrvHeap);
+    m_imguiSrvDescriptorSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    // Hand out the lowest indices first.
+    m_imguiFreeSrvs.clear();
+    for (UINT i = kImGuiSrvHeapSize; i > 0; --i)
+    {
+        m_imguiFreeSrvs.push_back(i - 1);
+    }
+
+    ImGui_ImplDX12_InitInfo initInfo;
+    initInfo.Device = device;
+    initInfo.CommandQueue = m_device->GetCommandQueue(); // Used for texture uploads.
+    initInfo.NumFramesInFlight = (int)m_device->GetBackBufferCount();
+    initInfo.RTVFormat = m_device->GetBackBufferFormat();
+    initInfo.DSVFormat = DXGI_FORMAT_UNKNOWN;
+    initInfo.UserData = this;
+    initInfo.SrvDescriptorHeap = m_imguiSrvHeap.Get();
+    initInfo.SrvDescriptorAllocFn = &D3D12Renderer::allocImGuiSrv;
+    initInfo.SrvDescriptorFreeFn = &D3D12Renderer::freeImGuiSrv;
+    if (!ImGui_ImplDX12_Init(&initInfo))
+    {
+        m_imguiSrvHeap.Reset();
+        return false;
+    }
+
+    m_imguiInitialized = true;
+    return true;
+}
+
+void D3D12Renderer::beginImGuiFrame()
+{
+    // Creates the backend's pipelines and texture upload objects on first use.
+    if (m_imguiInitialized)
+    {
+        ImGui_ImplDX12_NewFrame();
+    }
+}
+
+void D3D12Renderer::shutdownImGui()
+{
+    if (!m_imguiInitialized)
+    {
+        return;
+    }
+
+    // The GPU must be idle, the backend releases its buffers and textures immediately.
+    ImGui_ImplDX12_Shutdown();
+    m_imguiSrvHeap.Reset();
+    m_imguiFreeSrvs.clear();
+    m_imguiInitialized = false;
+}
+
+void D3D12Renderer::renderImGui()
+{
+    if (!m_imguiInitialized)
+    {
+        return;
+    }
+
+    ImDrawData* drawData = ImGui::GetDrawData();
+    if (drawData == nullptr)
+    {
+        return;
+    }
+
+    // ImGui's textures live in its own heap. Only one CBV/SRV/UAV heap can be bound at a time, and
+    // each pass binds the one it needs, so switching here doesn't disturb anything.
+    auto commandList = m_device->GetCommandList();
+    ID3D12DescriptorHeap* heaps[] = { m_imguiSrvHeap.Get() };
+    commandList->SetDescriptorHeaps(ARRAYSIZE(heaps), heaps);
+
+    // Sets its own pipeline, root signature, viewport and scissor, and draws into the bound render target.
+    ImGui_ImplDX12_RenderDrawData(drawData, commandList);
+}
+
+void D3D12Renderer::allocImGuiSrv(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* outCpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE* outGpuHandle)
+{
+    D3D12Renderer* renderer = static_cast<D3D12Renderer*>(info->UserData);
+    ThrowIfFalse(!renderer->m_imguiFreeSrvs.empty(), "ImGui SRV heap is full, increase kImGuiSrvHeapSize.\n");
+
+    UINT index = renderer->m_imguiFreeSrvs.back();
+    renderer->m_imguiFreeSrvs.pop_back();
+
+    ID3D12DescriptorHeap* heap = renderer->m_imguiSrvHeap.Get();
+    *outCpuHandle = CD3DX12_CPU_DESCRIPTOR_HANDLE(heap->GetCPUDescriptorHandleForHeapStart(), index, renderer->m_imguiSrvDescriptorSize);
+    *outGpuHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(heap->GetGPUDescriptorHandleForHeapStart(), index, renderer->m_imguiSrvDescriptorSize);
+}
+
+void D3D12Renderer::freeImGuiSrv(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE gpuHandle)
+{
+    D3D12Renderer* renderer = static_cast<D3D12Renderer*>(info->UserData);
+
+    SIZE_T heapStart = renderer->m_imguiSrvHeap->GetCPUDescriptorHandleForHeapStart().ptr;
+    UINT index = (UINT)((cpuHandle.ptr - heapStart) / renderer->m_imguiSrvDescriptorSize);
+    renderer->m_imguiFreeSrvs.push_back(index);
 }

@@ -13,6 +13,7 @@ using namespace toyraygun;
 Renderer::Renderer() :
     m_frameIndex(0),
     m_captureRequested(false),
+    m_imguiInitialized(false),
     m_eye(0.0f, 0.0, 0.0f),
     m_up(0.0f, 1.0, 0.0f),
     m_at(0.0f, 0.0, 0.0f)
@@ -62,6 +63,11 @@ Shader* Renderer::getShader(std::string path)
 void Renderer::renderFrame()
 {
     m_frameIndex++;
+}
+
+void Renderer::beginImGuiFrame()
+{
+    // Nothing by default. Backends whose ImGui renderer backend needs per frame setup override this.
 }
 
 void Renderer::fillUniforms(Uniforms& uniforms)

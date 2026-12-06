@@ -9,6 +9,9 @@
 #include "engine/Scene.h"
 #include "engine/Texture.h"
 
+#include <imgui.h>
+#include <imgui_impl_vulkan.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
@@ -57,6 +60,12 @@ bool VulkanRenderer::init()
         return false;
     }
 
+    if (Engine::instance()->isImGuiEnabled() && !initImGui())
+    {
+        std::cerr << "Failed to initialize the ImGui Vulkan backend." << std::endl;
+        return false;
+    }
+
     return createUniformBuffers()
         && createDescriptors()
         && createOutputTextures();
@@ -65,6 +74,8 @@ bool VulkanRenderer::init()
 void VulkanRenderer::destroy()
 {
     m_device.waitIdle();
+
+    shutdownImGui();
     VkDevice device = m_device.getDevice();
 
     vkDestroyPipeline(device, m_raytracingPipeline, nullptr);
@@ -1290,7 +1301,101 @@ void VulkanRenderer::performPostProcessing(VkCommandBuffer cmd, VulkanDevice::Im
     vkCmdBindVertexBuffers(cmd, 0, 1, &m_fullscreenTriangle.buffer, &vertexOffset);
     vkCmdDraw(cmd, 3, 1, 0, 0);
 
+    // UI on top, in the same rendering scope.
+    renderImGui(cmd);
+
     vkCmdEndRendering(cmd);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dear ImGui
+// ---------------------------------------------------------------------------------------------
+
+static void checkImGuiVkResult(VkResult result)
+{
+    if (result != VK_SUCCESS)
+    {
+        std::cerr << "ImGui Vulkan backend error " << vkResultToString(result) << std::endl;
+    }
+}
+
+bool VulkanRenderer::initImGui()
+{
+    ImGui_ImplVulkan_InitInfo initInfo = {};
+    initInfo.ApiVersion = VK_API_VERSION_1_3;
+    initInfo.Instance = m_device.getInstance();
+    initInfo.PhysicalDevice = m_device.getPhysicalDevice();
+    initInfo.Device = m_device.getDevice();
+    initInfo.QueueFamily = m_device.getQueueFamily();
+    initInfo.Queue = m_device.getQueue(); // Used for texture uploads.
+
+    // The backend creates its own pool for its texture descriptor sets.
+    initInfo.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE;
+
+    // ImageCount sizes the backend's ring of per frame vertex/index buffers. Each slot is reused
+    // ImageCount frames later, so it has to cover the frames in flight (not the swapchain images:
+    // beginFrame() waits on the frame slot's fence, not on image acquisition).
+    initInfo.MinImageCount = 2;
+    initInfo.ImageCount = VulkanDevice::kMaxFramesInFlight;
+
+    // Dynamic rendering like the post processing pipeline. The format array is deep copied by the
+    // backend. The pipeline is baked for this format, which is chosen by the same rule if the
+    // swapchain is recreated (see VulkanDevice::createSwapchain()).
+    VkFormat colorFormat = m_device.getRenderTargetFormat();
+    initInfo.UseDynamicRendering = true;
+    initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+    initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &colorFormat;
+
+    initInfo.CheckVkResultFn = checkImGuiVkResult;
+
+    if (!ImGui_ImplVulkan_Init(&initInfo))
+    {
+        return false;
+    }
+
+    m_imguiInitialized = true;
+    return true;
+}
+
+void VulkanRenderer::beginImGuiFrame()
+{
+    if (m_imguiInitialized)
+    {
+        ImGui_ImplVulkan_NewFrame();
+    }
+}
+
+void VulkanRenderer::shutdownImGui()
+{
+    if (!m_imguiInitialized)
+    {
+        return;
+    }
+
+    // The device must be idle, the backend destroys its buffers, textures and pipeline immediately.
+    ImGui_ImplVulkan_Shutdown();
+    m_imguiInitialized = false;
+}
+
+void VulkanRenderer::renderImGui(VkCommandBuffer cmd)
+{
+    if (!m_imguiInitialized)
+    {
+        return;
+    }
+
+    ImDrawData* drawData = ImGui::GetDrawData();
+    if (drawData == nullptr)
+    {
+        return;
+    }
+
+    // Binds its own pipeline and sets its own viewport, so the post processing pass's flipped
+    // (negative height) viewport doesn't apply. Texture uploads (e.g. new font glyphs) are submitted
+    // to the queue and waited on (vkQueueWaitIdle) inside this call, before this frame's command
+    // buffer is submitted.
+    ImGui_ImplVulkan_RenderDrawData(drawData, cmd);
 }
 
 // ---------------------------------------------------------------------------------------------

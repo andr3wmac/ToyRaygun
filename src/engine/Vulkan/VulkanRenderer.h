@@ -30,6 +30,8 @@ namespace toyraygun
             // Capture
             virtual bool readCapture(std::vector<uint8_t>& rgbaOut);
 
+            virtual void beginImGuiFrame();
+
         private:
             VulkanDevice m_device;
 
@@ -140,6 +142,11 @@ namespace toyraygun
             VulkanDevice::Buffer m_captureReadback;
             bool m_captureRecorded;
             bool recordCapture(VkCommandBuffer cmd, VulkanDevice::Image& target, VkImageLayout layout, VkPipelineStageFlags2 lastStage, VkAccessFlags2 lastAccess);
+
+            // Dear ImGui. Drawn inside the post processing pass's dynamic rendering scope.
+            bool initImGui();
+            void shutdownImGui();
+            void renderImGui(VkCommandBuffer cmd);
     };
 }
 

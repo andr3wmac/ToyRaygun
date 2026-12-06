@@ -27,6 +27,9 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#include <imgui.h>
+#include <imgui_impl_metal.h>
+
 using namespace simd;
 using namespace toyraygun;
 
@@ -402,7 +405,8 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     _uniformBufferIndex = (_uniformBufferIndex + 1) % maxFramesInFlight;
 }
 
-- (void)encodePostProcessing:(id<MTLCommandBuffer>)commandBuffer target:(id<MTLTexture>)target
+// imguiDrawData, when not null, is drawn on top in the same render pass.
+- (void)encodePostProcessing:(id<MTLCommandBuffer>)commandBuffer target:(id<MTLTexture>)target imgui:(ImDrawData*)imguiDrawData
 {
     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = target;
@@ -414,6 +418,17 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     [encoder setRenderPipelineState:_copyPipeline];
     [encoder setFragmentTexture:_accumulationTargets[0] atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+
+    if (imguiDrawData)
+    {
+        // The Metal backend takes the render pass descriptor in NewFrame to pick a pipeline for the
+        // attachment formats. That descriptor only exists here, so NewFrame is called now rather
+        // than from MetalRenderer::beginImGuiFrame(). It only records the formats (and creates
+        // device objects on first use), so calling it after ImGui::NewFrame()/Render() is fine.
+        ImGui_ImplMetal_NewFrame(pass);
+        ImGui_ImplMetal_RenderDrawData(imguiDrawData, commandBuffer, encoder);
+    }
+
     [encoder endEncoding];
 }
 
@@ -563,7 +578,8 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
 
     if (surface)
     {
-        [self encodePostProcessing:commandBuffer target:surface.texture];
+        ImDrawData* imguiDrawData = _parent->isImGuiInitialized() ? ImGui::GetDrawData() : nullptr;
+        [self encodePostProcessing:commandBuffer target:surface.texture imgui:imguiDrawData];
         [commandBuffer presentDrawable:surface];
     }
 
@@ -578,7 +594,7 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
         captureTexture = [_device newTextureWithDescriptor:descriptor];
         if (captureTexture)
         {
-            [self encodePostProcessing:commandBuffer target:captureTexture];
+            [self encodePostProcessing:commandBuffer target:captureTexture imgui:nullptr];
         }
     }
 
@@ -631,15 +647,31 @@ bool MetalRenderer::init()
         [gpu release];
     }
     [renderer resize: CGSizeMake(engine->getWidth(), engine->getHeight())];
-    
+
     _swapchain = swapchain;
     _renderer = renderer;
-    
+
+    if (engine->isImGuiEnabled())
+    {
+        if (!ImGui_ImplMetal_Init(gpu))
+        {
+            std::cout << "Failed to initialize the ImGui Metal backend." << std::endl;
+            return false;
+        }
+        m_imguiInitialized = true;
+    }
+
     return true;
 }
 
 void MetalRenderer::destroy()
 {
+    if (m_imguiInitialized)
+    {
+        ImGui_ImplMetal_Shutdown();
+        m_imguiInitialized = false;
+    }
+
     [(_MetalRenderer*)_renderer release];
     _renderer = nullptr;
     _swapchain = nullptr;
@@ -655,7 +687,11 @@ void MetalRenderer::renderFrame()
 {
     CAMetalLayer* swapchain = (CAMetalLayer*)_swapchain;
     _MetalRenderer* renderer = (_MetalRenderer*)_renderer;
-    
+
+    // Base class house keeping, advances the frame index reported by getFrameIndex(). The shaders
+    // use _MetalRenderer's own frame index, so this doesn't change the image.
+    Renderer::renderFrame();
+
     @autoreleasepool
     {
         id<CAMetalDrawable> surface = [swapchain nextDrawable];

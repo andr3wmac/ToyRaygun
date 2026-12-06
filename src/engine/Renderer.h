@@ -27,6 +27,10 @@ namespace toyraygun
             // Set by requestCapture(), backends copy the final image of the next frame for CPU readback and clear it.
             bool m_captureRequested;
 
+            // Set once the backend's Dear ImGui renderer backend is initialized. That only happens with
+            // a window, so headless renders never contain UI.
+            bool m_imguiInitialized;
+
             // Viewport dimensions.
             int m_width;
             int m_height;
@@ -51,6 +55,13 @@ namespace toyraygun
             virtual void destroy();
             virtual void loadScene(Scene* scene);
             virtual void renderFrame();
+
+            // Dear ImGui. The Engine owns the ImGui context and the SDL2 platform backend, each renderer
+            // owns its API's ImGui renderer backend: it's initialized in init() when there's a window and
+            // shut down in destroy(). renderFrame() draws ImGui's draw data (from ImGui::Render()) on top
+            // of the post processed image. Call beginImGuiFrame() before ImGui::NewFrame().
+            virtual void beginImGuiFrame();
+            bool isImGuiInitialized() const { return m_imguiInitialized; }
 
             // Camera
             void getViewProjMtx(float* mtxOut);

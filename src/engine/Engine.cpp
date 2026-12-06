@@ -8,6 +8,9 @@ using namespace toyraygun;
 
 #include <iostream>
 
+#include <imgui.h>
+#include <imgui_impl_sdl2.h>
+
 #ifdef TOYRAYGUN_BACKEND_D3D12
 #include "engine/D3D12/D3D12Shader.h"
 #include "engine/D3D12/D3D12Renderer.h"
@@ -35,6 +38,7 @@ Engine::Engine() :
     m_height(0),
     m_quit(false),
     m_headless(false),
+    m_imguiEnabled(false),
     m_window(nullptr),
     m_renderer(nullptr)
 {
@@ -258,11 +262,43 @@ bool Engine::init(int width, int height, RenderBackend backend, bool headless)
         }
     }
 
+    // Dear ImGui context and its SDL2 platform backend (input, window size, DPI, clipboard). The
+    // renderer sets up the matching renderer backend for its API in Renderer::init().
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr; // Don't write imgui.ini into the runtime folder.
+    ImGui::StyleColorsDark();
+
+    bool imguiPlatformInit = false;
+    switch (m_backend)
+    {
+        case RenderBackend::D3D12:  imguiPlatformInit = ImGui_ImplSDL2_InitForD3D(m_window);    break;
+        case RenderBackend::Metal:  imguiPlatformInit = ImGui_ImplSDL2_InitForMetal(m_window);  break;
+        case RenderBackend::Vulkan: imguiPlatformInit = ImGui_ImplSDL2_InitForVulkan(m_window); break;
+        default: break;
+    }
+
+    if (!imguiPlatformInit)
+    {
+        std::cout << "Failed to initialize the ImGui SDL2 backend." << std::endl;
+        ImGui::DestroyContext();
+        return false;
+    }
+
+    m_imguiEnabled = true;
     return true;
 }
 
 void Engine::destroy()
 {
+    // The renderer must have shut down its ImGui renderer backend already (Renderer::destroy()).
+    if (m_imguiEnabled)
+    {
+        ImGui_ImplSDL2_Shutdown();
+        ImGui::DestroyContext();
+        m_imguiEnabled = false;
+    }
+
     if (m_renderer != nullptr)
     {
         SDL_DestroyRenderer(m_renderer);
@@ -308,6 +344,13 @@ void Engine::pollEvents()
     SDL_Event e;
     while (SDL_PollEvent(&e) != 0)
     {
+        // ImGui sees every event. Check ImGui::GetIO().WantCaptureMouse / WantCaptureKeyboard
+        // before using input for anything else (e.g. camera controls).
+        if (m_imguiEnabled)
+        {
+            ImGui_ImplSDL2_ProcessEvent(&e);
+        }
+
         switch (e.type)
         {
             case SDL_QUIT:
@@ -315,6 +358,18 @@ void Engine::pollEvents()
                 break;
         }
     }
+}
+
+void Engine::beginImGuiFrame()
+{
+    ImGui_ImplSDL2_NewFrame();
+    ImGui::NewFrame();
+}
+
+void Engine::endImGuiFrame()
+{
+    // Finalizes the draw data, the renderer draws it in renderFrame() via ImGui::GetDrawData().
+    ImGui::Render();
 }
 
 #ifdef PLATFORM_WINDOWS

@@ -96,6 +96,7 @@ namespace toyraygun
             VkPhysicalDevice getPhysicalDevice() const { return m_physicalDevice; }
             VkDevice getDevice() const { return m_device; }
             VkQueue getQueue() const { return m_queue; }
+            uint32_t getQueueFamily() const { return m_queueFamily; }
             VmaAllocator getAllocator() const { return m_allocator; }
             uint32_t getFrameSlot() const { return m_frameSlot; }
             Image& getRenderTarget() { return isHeadless() ? m_renderTargets[m_frameSlot] : m_swapchainImages[m_swapchainImageIndex]; }

@@ -48,19 +48,27 @@ project "ToyRaygun"
         "NOMINMAX"
     }
 
-    addExternalIncludeDirs { path.join(LIB_DIR, "bx/include/") }
+    addExternalIncludeDirs {
+        path.join(LIB_DIR, "bx/include/"),
+        path.join(IMGUI_DIR, "include"),
+        path.join(IMGUI_DIR, "backends")
+    }
 
     includedirs {
         SRC_DIR,
-        path.join(LIB_DIR, "stb/include/")  
+        path.join(LIB_DIR, "stb/include/")
     }
 
-    files { 
-        path.join(SRC_DIR, "*.cpp"), 
+    -- Dear ImGui's core is prebuilt in lib/imgui/lib. Its backends are compiled here from source
+    -- (copied from the same v1.93.1 tag) as they depend on SDL2 and each graphics API. The SDL2
+    -- platform backend is shared, each rendering backend adds its own renderer backend below.
+    files {
+        path.join(SRC_DIR, "*.cpp"),
         path.join(SRC_DIR, "*.h"),
-        path.join(SRC_DIR, "engine/*.cpp"), 
+        path.join(SRC_DIR, "engine/*.cpp"),
         path.join(SRC_DIR, "engine/*.h"),
-        path.join(RUNTIME_DIR, "shaders/**.h")
+        path.join(RUNTIME_DIR, "shaders/**.h"),
+        path.join(IMGUI_DIR, "backends/imgui_impl_sdl2.*")
     }
 
     filter "configurations:Debug*"
@@ -90,8 +98,9 @@ project "ToyRaygun"
 
     -- Vulkan: headers, volk (function loader) and VMA (memory allocator) are vendored in lib/.
     -- Vulkan functions are loaded at runtime by volk, so nothing links against the Vulkan loader.
+    -- ImGui's Vulkan backend uses volk's function pointers too (IMGUI_IMPL_VULKAN_USE_VOLK).
     filter "system:windows or linux"
-        defines { "TOYRAYGUN_BACKEND_VULKAN", "VK_NO_PROTOTYPES" }
+        defines { "TOYRAYGUN_BACKEND_VULKAN", "VK_NO_PROTOTYPES", "IMGUI_IMPL_VULKAN_USE_VOLK" }
 
         addExternalIncludeDirs {
             path.join(LIB_DIR, "Vulkan-Headers/include/"),
@@ -102,7 +111,8 @@ project "ToyRaygun"
         files {
             path.join(SRC_DIR, "engine/Vulkan/**.cpp"),
             path.join(SRC_DIR, "engine/Vulkan/**.h"),
-            path.join(LIB_DIR, "volk/volk.c")
+            path.join(LIB_DIR, "volk/volk.c"),
+            path.join(IMGUI_DIR, "backends/imgui_impl_vulkan.*")
         }
 
     filter "action:vs*"
@@ -111,8 +121,6 @@ project "ToyRaygun"
     filter "system:windows"
         exceptionhandling "On"
         staticruntime "On"
-
-        addExternalIncludeDirs { path.join(IMGUI_DIR, "include") }
 
         includedirs {
             path.join(LIB_DIR, "SDL2-2.0.18/include/"),  
@@ -124,7 +132,8 @@ project "ToyRaygun"
         files {
             path.join(SRC_DIR, "engine/D3D12/**.cpp"),
             path.join(SRC_DIR, "engine/D3D12/**.h"),
-            path.join(RUNTIME_DIR, "shaders/d3d12/**.hlsl")
+            path.join(RUNTIME_DIR, "shaders/d3d12/**.hlsl"),
+            path.join(IMGUI_DIR, "backends/imgui_impl_dx12.*")
         }
 
         links { 
@@ -163,12 +172,11 @@ project "ToyRaygun"
         end
 
     filter "system:macosx"
-        addExternalIncludeDirs { path.join(IMGUI_DIR, "include") }
-
         files {
             path.join(SRC_DIR, "engine/Metal/**.mm"),
             path.join(SRC_DIR, "engine/Metal/**.h"),
-            path.join(RUNTIME_DIR, "shaders/metal/**.metal")
+            path.join(RUNTIME_DIR, "shaders/metal/**.metal"),
+            path.join(IMGUI_DIR, "backends/imgui_impl_metal.*")
         }
 
         libdirs { 
@@ -185,6 +193,11 @@ project "ToyRaygun"
             "QuartzCore.framework",     
         }
 
+    -- The Metal renderer uses manual retain/release, but ImGui's Metal backend is written for ARC
+    -- (it never releases what it allocates), so enable ARC for that one file.
+    filter { "system:macosx", "files:**/imgui_impl_metal.mm" }
+        buildoptions { "-fobjc-arc" }
+
     -- use if statement so these functions won't be called at all on windows.
     if os.host() == "macosx" then
         pkgconfig.add_includes("sdl2")
@@ -194,8 +207,7 @@ project "ToyRaygun"
     filter "system:linux"
         includedirs { "/usr/include/SDL2" }
         addExternalIncludeDirs {
-            path.join(LINUX_DXC_DIR, "include/dxc"),
-            path.join(IMGUI_DIR, "include")
+            path.join(LINUX_DXC_DIR, "include/dxc")
         }
 
         libdirs {
