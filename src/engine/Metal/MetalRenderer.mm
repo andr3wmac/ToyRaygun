@@ -42,7 +42,8 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
 
 -(nonnull instancetype)initWithDevice:(nonnull id<MTLDevice>)device
                        parentRenderer:(toyraygun::MetalRenderer*)parent;
-- (void)resize:(CGSize)size;
+- (BOOL)resize:(CGSize)size;
+- (void)waitForIdle;
 
 - (void)render:(nullable id<CAMetalDrawable>)surface capture:(nullable std::vector<uint8_t>*)capture;
 
@@ -117,16 +118,9 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     [_indexBuffer release];
     [_vertexNormalBuffer release];
     [_vertexColorBuffer release];
-    [_rayBuffer release];
-    [_shadowRayBuffer release];
-    [_intersectionBuffer release];
     [_uniformBuffer release];
     [_triangleMaskBuffer release];
-    [_renderTargets[0] release];
-    [_renderTargets[1] release];
-    [_accumulationTargets[0] release];
-    [_accumulationTargets[1] release];
-    [_randomTexture release];
+    [self releaseSizeDependentResources];
     [_queue release];
     [_device release];
     if (_sem)
@@ -134,6 +128,44 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
         dispatch_release(_sem);
     }
     [super dealloc];
+}
+
+- (void)waitForIdle
+{
+    if (!_sem)
+    {
+        return;
+    }
+
+    for (NSUInteger i = 0; i < maxFramesInFlight; ++i)
+    {
+        dispatch_semaphore_wait(_sem, DISPATCH_TIME_FOREVER);
+    }
+    for (NSUInteger i = 0; i < maxFramesInFlight; ++i)
+    {
+        dispatch_semaphore_signal(_sem);
+    }
+}
+
+- (void)releaseSizeDependentResources
+{
+    [_rayBuffer release];
+    [_shadowRayBuffer release];
+    [_intersectionBuffer release];
+    [_randomTexture release];
+    _rayBuffer = nil;
+    _shadowRayBuffer = nil;
+    _intersectionBuffer = nil;
+    _randomTexture = nil;
+
+    for (NSUInteger i = 0; i < 2; ++i)
+    {
+        [_renderTargets[i] release];
+        [_accumulationTargets[i] release];
+        _renderTargets[i] = nil;
+        _accumulationTargets[i] = nil;
+    }
+    _size = CGSizeMake(0, 0);
 }
 
 - (void)createPipelines
@@ -312,13 +344,20 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     [_accelerationStructure rebuild];
 }
 
-- (void)resize:(CGSize)size
+- (BOOL)resize:(CGSize)size
 {
-    _size = size;
+    if (CGSizeEqualToSize(size, _size))
+    {
+        return YES;
+    }
+
+    // Drain the frame slots before replacing any resources used by submitted frames.
+    [self waitForIdle];
+    [self releaseSizeDependentResources];
     
     // Handle window size changes by allocating a buffer large enough to contain one standard ray,
     // one shadow ray, and one ray/triangle intersection result per pixel
-    NSUInteger rayCount = (NSUInteger)_size.width * (NSUInteger)_size.height;
+    NSUInteger rayCount = (NSUInteger)size.width * (NSUInteger)size.height;
     
     // We use private buffers here because rays and intersection results will be entirely produced
     // and consumed on the GPU
@@ -327,12 +366,8 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     _intersectionBuffer = [_device newBufferWithLength:intersectionStride * rayCount options:MTLResourceStorageModePrivate];
     
     // Create a render target which the shading kernel can write to
-    MTLTextureDescriptor *renderTargetDescriptor = [[MTLTextureDescriptor alloc] init];
-    
-    renderTargetDescriptor.pixelFormat = MTLPixelFormatRGBA32Float;
-    renderTargetDescriptor.textureType = MTLTextureType2D;
-    renderTargetDescriptor.width = size.width;
-    renderTargetDescriptor.height = size.height;
+    MTLTextureDescriptor* renderTargetDescriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                                                                   width:size.width height:size.height mipmapped:NO];
 
     // Stored in private memory because it will only be read and written from the GPU
     renderTargetDescriptor.storageMode = MTLStorageModePrivate;
@@ -357,7 +392,15 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     // will be used to decorrelate pixels while drawing pseudorandom numbers from the
     // Halton sequence.
     _randomTexture = [_device newTextureWithDescriptor:renderTargetDescriptor];
-    
+
+    if (!_rayBuffer || !_shadowRayBuffer || !_intersectionBuffer || !_randomTexture ||
+        !_renderTargets[0] || !_renderTargets[1] || !_accumulationTargets[0] || !_accumulationTargets[1])
+    {
+        NSLog(@"Failed to allocate Metal render resources for %.0f x %.0f.", size.width, size.height);
+        [self releaseSizeDependentResources];
+        return NO;
+    }
+
     toyraygun::Texture randomTex = toyraygun::Texture::generateRandomTexture(size.width, size.height, 4);
     
     [_randomTexture replaceRegion:MTLRegionMake2D(0, 0, size.width, size.height)
@@ -366,6 +409,9 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
                       bytesPerRow:sizeof(uint32_t) * size.width];
     
     randomTex.destroy();
+    _size = size;
+    _parent->resetAccumulation();
+    return YES;
 }
 
 - (void)updateUniforms {
@@ -648,10 +694,16 @@ bool MetalRenderer::init()
     {
         [gpu release];
     }
-    [renderer resize: CGSizeMake(engine->getWidth(), engine->getHeight())];
-
     _swapchain = swapchain;
     _renderer = renderer;
+
+    if (headless)
+    {
+        @autoreleasepool
+        {
+            return [renderer resize:CGSizeMake(m_width, m_height)];
+        }
+    }
 
     if (engine->isImGuiEnabled())
     {
@@ -668,12 +720,15 @@ bool MetalRenderer::init()
 
 void MetalRenderer::destroy()
 {
+    [(_MetalRenderer*)_renderer waitForIdle];
     if (m_imguiInitialized)
     {
         ImGui_ImplMetal_Shutdown();
         m_imguiInitialized = false;
     }
 
+    [(id<CAMetalDrawable>)_drawable release];
+    _drawable = nullptr;
     [(_MetalRenderer*)_renderer release];
     _renderer = nullptr;
     _swapchain = nullptr;
@@ -685,18 +740,65 @@ void MetalRenderer::loadScene(Scene *scene)
     [renderer loadScene:scene];
 }
 
-void MetalRenderer::renderFrame()
+bool MetalRenderer::prepareWindowFrame()
 {
     CAMetalLayer* swapchain = (CAMetalLayer*)_swapchain;
-    _MetalRenderer* renderer = (_MetalRenderer*)_renderer;
+    SDL_Window* window = Engine::instance()->getWindow();
+    if (!window || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED))
+    {
+        return false;
+    }
 
-    // Base class house keeping, sets the frame index and sample count before render: fills the uniforms.
-    Renderer::renderFrame();
+    const CGSize drawableSize = swapchain.drawableSize;
+    if (drawableSize.width <= 0 || drawableSize.height <= 0)
+    {
+        return false;
+    }
 
     @autoreleasepool
     {
         id<CAMetalDrawable> surface = [swapchain nextDrawable];
+        if (!surface)
+        {
+            return false;
+        }
+
+        // Use the drawable's pixel dimensions, which can differ from the SDL window's point size.
+        const int width = (int)surface.texture.width;
+        const int height = (int)surface.texture.height;
+        if (![(_MetalRenderer*)_renderer resize:CGSizeMake(width, height)])
+        {
+            return false;
+        }
+
+        if (width != m_width || height != m_height)
+        {
+            m_capturedPixels.clear();
+            setViewportSize(width, height);
+            updateCamera();
+        }
+        _drawable = [surface retain];
+        return true;
+    }
+}
+
+void MetalRenderer::renderFrame()
+{
+    id<CAMetalDrawable> surface = (id<CAMetalDrawable>)_drawable;
+    if (_swapchain && !surface)
+    {
+        return;
+    }
+
+    // Set the frame index and sample count before filling the uniforms.
+    Renderer::renderFrame();
+
+    @autoreleasepool
+    {
+        _MetalRenderer* renderer = (_MetalRenderer*)_renderer;
         [renderer render:surface capture:m_captureRequested ? &m_capturedPixels : nullptr];
+        [surface release];
+        _drawable = nullptr;
         m_captureRequested = false;
     }
 }

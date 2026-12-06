@@ -263,18 +263,13 @@ bool Engine::init(int width, int height, RenderBackend backend, bool headless)
 
 bool Engine::createWindow(int x, int y)
 {
-    // Vulkan needs SDL_WINDOW_VULKAN to create a surface.
     Uint32 windowFlags = SDL_WINDOW_ALLOW_HIGHDPI;
-    if (m_backend == RenderBackend::D3D12)
-    {
-        windowFlags |= SDL_WINDOW_RESIZABLE;
-    }
-    else if (m_backend == RenderBackend::Vulkan)
+    windowFlags |= SDL_WINDOW_RESIZABLE;
+    
+    // Vulkan needs SDL_WINDOW_VULKAN to create a surface.
+    if (m_backend == RenderBackend::Vulkan)
     {
         windowFlags |= SDL_WINDOW_VULKAN;
-#ifdef PLATFORM_WINDOWS
-        windowFlags |= SDL_WINDOW_RESIZABLE;
-#endif
     }
 
     m_window = SDL_CreateWindow("Toy Raygun", x, y, m_width, m_height, windowFlags);

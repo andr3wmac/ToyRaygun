@@ -15,6 +15,7 @@ namespace toyraygun
     protected:
         void* _swapchain;
         void* _renderer;
+        void* _drawable = nullptr;
         std::vector<uint8_t> m_capturedPixels;
         
     public:
@@ -23,6 +24,7 @@ namespace toyraygun
         
         void loadScene(Scene* scene) override;
         
+        bool prepareWindowFrame() override;
         void renderFrame() override;
         bool readCapture(std::vector<uint8_t>& rgbaOut) override;
     };
