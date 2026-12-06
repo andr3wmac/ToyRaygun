@@ -113,6 +113,19 @@ class D3D12Renderer : public toyraygun::Renderer
         void createRaytracingPipeline();
         void performRaytracing();
 
+        // Software raytracing: a compute pass tracing rays against a CWBVH built on the CPU (see
+        // CWBVH.h), used instead of DXR when it isn't available. The BVH's nodes and triangles are
+        // uploaded as they are into two default heap buffers.
+        D3D12Buffer m_cwbvhNodes;
+        D3D12Buffer m_cwbvhTriangles;
+        ComPtr<ID3D12RootSignature> m_softwareRaytracingRootSignature;
+        ComPtr<ID3D12PipelineState> m_softwareRaytracingStateObject;
+
+        void buildSoftwareBVH(toyraygun::Scene* scene);
+        void createSoftwareRaytracingPipeline();
+        void performSoftwareRaytracing();
+        void createDefaultBufferFromData(D3D12Buffer& buffer, const void* data, UINT64 size, const wchar_t* name);
+
         // Accumulate
         ComPtr<ID3D12RootSignature> m_accumulateRootSignature;
         ComPtr<ID3D12PipelineState> m_accumlateStateObject;

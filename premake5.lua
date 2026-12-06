@@ -96,6 +96,18 @@ project "ToyRaygun"
             path.join(SRC_DIR, "engine/DXC/**.h")
         }
 
+    -- Software raytracing, used by the D3D12 and Vulkan backends: a BVH built on the CPU by TinyBVH
+    -- (vendored in lib/, header only) and traced in HLSL compute shaders.
+    filter "system:windows or linux"
+        addExternalIncludeDirs {
+            path.join(LIB_DIR, "tinybvh/include/")
+        }
+
+        files {
+            path.join(SRC_DIR, "engine/SoftwareRT/**.cpp"),
+            path.join(SRC_DIR, "engine/SoftwareRT/**.h")
+        }
+
     -- Vulkan: headers, volk (function loader) and VMA (memory allocator) are vendored in lib/.
     -- Vulkan functions are loaded at runtime by volk, so nothing links against the Vulkan loader.
     -- ImGui's Vulkan backend uses volk's function pointers too (IMGUI_IMPL_VULKAN_USE_VOLK).

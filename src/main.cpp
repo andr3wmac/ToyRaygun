@@ -114,7 +114,7 @@ static Renderer* createRenderer(RaytracingMode raytracingMode, Scene* scene, con
     }
 
     // The raytracing pipeline's shader is only used in hardware mode, and on Vulkan it can't even
-    // be loaded without the raytracing extensions. Software mode's compute kernels come later.
+    // be loaded without the raytracing extensions. Software mode traces rays in a compute shader.
     std::vector<Shader*> shaders;
     if (renderer->getRaytracingMode() == RaytracingMode::Hardware)
     {
@@ -125,6 +125,10 @@ static Renderer* createRenderer(RaytracingMode raytracingMode, Scene* scene, con
             { "shadowHit",  ShaderFunctionType::ShadowHit },
             { "shadowMiss", ShaderFunctionType::ShadowMiss },
         }));
+    }
+    else
+    {
+        shaders.push_back(loadShader("SoftwareRaytracing", ShaderType::Compute, { { "debugTrace", ShaderFunctionType::Compute } }));
     }
     shaders.push_back(loadShader("Accumulate", ShaderType::Compute, { { "accumulate", ShaderFunctionType::Compute } }));
     shaders.push_back(loadShader("PostProcessing", ShaderType::Graphics, {
@@ -238,7 +242,7 @@ static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera,
 
         if (renderer->getRaytracingMode() == RaytracingMode::Software)
         {
-            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Software raytracing isn't implemented yet.");
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Software raytracing: debug view, no lighting yet.");
         }
         ImGui::Separator();
 

@@ -50,8 +50,10 @@ namespace toyraygun
             void updateUniforms();
 
             // Shader modules, created from the SPIR-V that VulkanShader compiled. The raytracing
-            // module holds all five raytracing entry points (raygen, hit and miss shaders).
+            // module holds all five raytracing entry points (raygen, hit and miss shaders). Only one
+            // of the raytracing and software raytracing modules exists, depending on the mode.
             VkShaderModule m_raytracingModule;
+            VkShaderModule m_softwareRaytracingModule;
             VkShaderModule m_accumulateModule;
             VkShaderModule m_postProcessingVertexModule;
             VkShaderModule m_postProcessingFragmentModule;
@@ -59,7 +61,8 @@ namespace toyraygun
             VkShaderModule createShaderModule(const char* shaderName, ShaderFunctionType functionType);
 
             // Descriptors: what each pass's shaders can access, the counterpart of a D3D12 root signature. 
-            // The raytracing layout only exists in hardware mode, writes to a layout that doesn't exist are skipped. 
+            // The raytracing layout only exists in hardware mode and the software raytracing layout only in software
+            // mode, writes to a layout that doesn't exist are skipped.
             // Each pass has a set layout (the bindings, matching [[vk::binding]] in the HLSL), a pipeline layout built 
             // from it, and one descriptor set per frame in flight because each frame points at its own uniform buffer.
             struct PassLayout
@@ -69,6 +72,7 @@ namespace toyraygun
                 VkDescriptorSet sets[VulkanDevice::kMaxFramesInFlight] = {};
             };
             PassLayout m_raytracingLayout;
+            PassLayout m_softwareRaytracingLayout;
             PassLayout m_accumulateLayout;
             PassLayout m_postProcessingLayout;
             VkDescriptorPool m_descriptorPool;
@@ -133,6 +137,16 @@ namespace toyraygun
             bool createRaytracingPipeline();
             bool createShaderBindingTable();
             void performRaytracing(VkCommandBuffer cmd);
+
+            // Software raytracing: a compute pass tracing rays against a CWBVH built on the CPU (see
+            // CWBVH.h), the counterpart of the raytracing pipeline when it isn't available. The BVH's
+            // nodes and triangles are uploaded as they are into two GPU local buffers.
+            VulkanDevice::Buffer m_cwbvhNodes;
+            VulkanDevice::Buffer m_cwbvhTriangles;
+            VkPipeline m_softwareRaytracingPipeline;
+            bool buildSoftwareBVH(Scene* scene);
+            bool createSoftwareRaytracingPipeline();
+            void performSoftwareRaytracing(VkCommandBuffer cmd);
 
             // Accumulate: a compute pass that averages the raytracing output into the accumulate output.
             VkPipeline m_accumulatePipeline;
