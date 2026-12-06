@@ -132,7 +132,7 @@ project "ToyRaygun"
         files {
             path.join(SRC_DIR, "engine/D3D12/**.cpp"),
             path.join(SRC_DIR, "engine/D3D12/**.h"),
-            path.join(RUNTIME_DIR, "shaders/d3d12/**.hlsl"),
+            path.join(RUNTIME_DIR, "shaders/hlsl/**.hlsl"),
             path.join(IMGUI_DIR, "backends/imgui_impl_dx12.*")
         }
 

@@ -181,10 +181,10 @@ std::string Engine::getRuntimeShaderPath()
         case RenderBackend::Metal:
             return "shaders/metal/";
 
-        // Vulkan will share the HLSL shaders with D3D12 (compiled to SPIR-V by DXC).
+        // Vulkan and D3D12 share the HLSL shaders (compiled to SPIR-V by DXC).
         case RenderBackend::D3D12:
         case RenderBackend::Vulkan:
-            return "shaders/d3d12/";
+            return "shaders/hlsl/";
 
         default:
             return "";
