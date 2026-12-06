@@ -272,6 +272,9 @@ bool Engine::createWindow(int x, int y)
     else if (m_backend == RenderBackend::Vulkan)
     {
         windowFlags |= SDL_WINDOW_VULKAN;
+#ifdef PLATFORM_WINDOWS
+        windowFlags |= SDL_WINDOW_RESIZABLE;
+#endif
     }
 
     m_window = SDL_CreateWindow("Toy Raygun", x, y, m_width, m_height, windowFlags);

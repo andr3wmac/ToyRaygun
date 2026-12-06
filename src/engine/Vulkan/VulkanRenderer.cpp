@@ -20,6 +20,15 @@
 
 using namespace toyraygun;
 
+static VkPipelineRenderingCreateInfo colorAttachmentInfo(const VkFormat& format)
+{
+    VkPipelineRenderingCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachmentFormats = &format;
+    return info;
+}
+
 VulkanRenderer::VulkanRenderer() :
     m_uniforms{},
     m_raytracingModule(VK_NULL_HANDLE),
@@ -62,6 +71,8 @@ bool VulkanRenderer::init()
         return false;
     }
 
+    const VkExtent2D extent = m_device.getRenderTargetExtent();
+    setViewportSize((int)extent.width, (int)extent.height);
     m_hardwareRaytracingSupported = m_device.isRaytracingSupported();
     if (requestHardwareRaytracing && !m_device.isRaytracingEnabled())
     {
@@ -77,7 +88,8 @@ bool VulkanRenderer::init()
 
     return createUniformBuffers()
         && createDescriptors()
-        && createOutputTextures();
+        && createOutputTextures()
+        && createRandomTexture();
 }
 
 void VulkanRenderer::destroy()
@@ -128,10 +140,7 @@ void VulkanRenderer::destroy()
     m_device.destroyBuffer(m_indexBuffer);
     m_device.destroyBuffer(m_vertexBuffer);
     m_device.destroyBuffer(m_materialIDBuffer);
-    m_device.destroyImage(m_randomTexture);
-
-    m_device.destroyImage(m_raytracingOutput);
-    m_device.destroyImage(m_accumulateOutput);
+    destroyRenderTextures();
     m_device.destroyBuffer(m_captureReadback);
 
     m_device.destroy();
@@ -147,9 +156,7 @@ void VulkanRenderer::loadScene(Scene* scene)
         std::abort();
     }
 
-    // Same order as D3D12, in particular the random texture's rand() calls, so both backends
-    // get the same random seeds.
-    if (!createRandomTexture() || !buildGeometry(scene))
+    if (!buildGeometry(scene))
     {
         std::cerr << "Failed to load the scene." << std::endl;
         std::abort();
@@ -594,6 +601,13 @@ bool VulkanRenderer::createOutputTextures()
     writeImageDescriptors(m_postProcessingLayout, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, m_accumulateOutput.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); // g_texture
 
     return true;
+}
+
+void VulkanRenderer::destroyRenderTextures()
+{
+    m_device.destroyImage(m_raytracingOutput);
+    m_device.destroyImage(m_accumulateOutput);
+    m_device.destroyImage(m_randomTexture);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1075,9 +1089,58 @@ void VulkanRenderer::performRaytracing(VkCommandBuffer cmd)
 // Rendering
 // ---------------------------------------------------------------------------------------------
 
+bool VulkanRenderer::prepareWindowFrame()
+{
+    const VkFormat previousFormat = m_device.getRenderTargetFormat();
+    const auto status = m_device.updateSwapchain();
+    if (status == VulkanDevice::SwapchainStatus::Unavailable)
+    {
+        return false;
+    }
+    if (status == VulkanDevice::SwapchainStatus::Error)
+    {
+        std::cerr << "Failed to recreate the Vulkan swapchain." << std::endl;
+        std::abort();
+    }
+
+    // Swapchain recreation waited for rendering to finish. Safe to replace images and descriptors
+    // for every frame slot, and to rebuild pipelines if the surface selected a different format.
+    const VkExtent2D extent = m_device.getRenderTargetExtent();
+    if (extent.width != (uint32_t)m_width || extent.height != (uint32_t)m_height)
+    {
+        destroyRenderTextures();
+        setViewportSize((int)extent.width, (int)extent.height);
+        updateCamera();
+        if (!createOutputTextures() || !createRandomTexture())
+        {
+            std::cerr << "Failed to resize Vulkan render textures." << std::endl;
+            std::abort();
+        }
+    }
+
+    const VkFormat format = m_device.getRenderTargetFormat();
+    if (format != previousFormat)
+    {
+        vkDestroyPipeline(m_device.getDevice(), m_postProcessingPipeline, nullptr);
+        m_postProcessingPipeline = VK_NULL_HANDLE;
+        if (!createPostProcessingPipeline())
+        {
+            std::cerr << "Failed to rebuild the Vulkan post-processing pipeline." << std::endl;
+            std::abort();
+        }
+        if (m_imguiInitialized)
+        {
+            ImGui_ImplVulkan_PipelineInfo info = {};
+            info.PipelineRenderingCreateInfo = colorAttachmentInfo(format);
+            ImGui_ImplVulkan_CreateMainPipeline(&info);
+        }
+    }
+    return true;
+}
+
 void VulkanRenderer::renderFrame()
 {
-    // Null when there's nothing to render to this frame (e.g. the window is minimized).
+    // An acquire can still go out of date between preparing the window and rendering.
     VkCommandBuffer cmd = m_device.beginFrame();
     if (cmd == VK_NULL_HANDLE)
     {
@@ -1260,12 +1323,8 @@ bool VulkanRenderer::createPostProcessingPipeline()
 
     // Dynamic rendering: instead of a VkRenderPass, the pipeline just declares the attachment
     // formats it renders to, like RTVFormats in a D3D12 pipeline state.
-    // The swapchain format is assumed not to change when the swapchain is recreated.
-    VkFormat colorFormat = m_device.getRenderTargetFormat();
-    VkPipelineRenderingCreateInfo renderingInfo = {};
-    renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    renderingInfo.colorAttachmentCount = 1;
-    renderingInfo.pColorAttachmentFormats = &colorFormat;
+    const VkFormat colorFormat = m_device.getRenderTargetFormat();
+    const VkPipelineRenderingCreateInfo renderingInfo = colorAttachmentInfo(colorFormat);
 
     VkGraphicsPipelineCreateInfo createInfo = {};
     createInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1284,6 +1343,11 @@ bool VulkanRenderer::createPostProcessingPipeline()
 
     VK_CHECK(vkCreateGraphicsPipelines(m_device.getDevice(), VK_NULL_HANDLE, 1, &createInfo, nullptr, &m_postProcessingPipeline));
     m_device.setObjectName(VK_OBJECT_TYPE_PIPELINE, (uint64_t)m_postProcessingPipeline, "Post processing");
+
+    if (m_fullscreenTriangle.buffer != VK_NULL_HANDLE)
+    {
+        return true;
+    }
 
     // Same fullscreen triangle as D3D12: twice the width and height of the screen, with UVs
     // doubled so they're 0-1 over the visible area. Top left of the screen is UV (0, 0).
@@ -1410,14 +1474,10 @@ bool VulkanRenderer::initImGui()
     initInfo.MinImageCount = 2;
     initInfo.ImageCount = VulkanDevice::kMaxFramesInFlight;
 
-    // Dynamic rendering like the post processing pipeline. The format array is deep copied by the
-    // backend. The pipeline is baked for this format, which is chosen by the same rule if the
-    // swapchain is recreated (see VulkanDevice::createSwapchain()).
-    VkFormat colorFormat = m_device.getRenderTargetFormat();
+    // Dynamic rendering like the post processing pipeline. The backend copies the attachment format.
+    const VkFormat colorFormat = m_device.getRenderTargetFormat();
     initInfo.UseDynamicRendering = true;
-    initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
-    initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &colorFormat;
+    initInfo.PipelineInfoMain.PipelineRenderingCreateInfo = colorAttachmentInfo(colorFormat);
 
     initInfo.CheckVkResultFn = checkImGuiVkResult;
 
@@ -1458,10 +1518,12 @@ void VulkanRenderer::renderImGui(VkCommandBuffer cmd)
     }
 
     ImDrawData* drawData = ImGui::GetDrawData();
-    if (drawData == nullptr)
+    if (drawData == nullptr || drawData->DisplaySize.x <= 0.0f || drawData->DisplaySize.y <= 0.0f)
     {
         return;
     }
+    // SDL supplies the logical size, but the swapchain determines the framebuffer extent.
+    drawData->FramebufferScale = ImVec2(m_width / drawData->DisplaySize.x, m_height / drawData->DisplaySize.y);
 
     // Binds its own pipeline and sets its own viewport, so the post processing pass's flipped
     // (negative height) viewport doesn't apply. Texture uploads (e.g. new font glyphs) are submitted
@@ -1479,10 +1541,10 @@ void VulkanRenderer::renderImGui(VkCommandBuffer cmd)
 bool VulkanRenderer::recordCapture(VkCommandBuffer cmd, VulkanDevice::Image& target,
                                    VkImageLayout layout, VkPipelineStageFlags2 lastStage, VkAccessFlags2 lastAccess)
 {
-    // Headless targets are RGBA. Swapchain images (often BGRA) would need a swizzle.
-    if (target.format != VK_FORMAT_R8G8B8A8_UNORM)
+    // Only the headless render targets are created with transfer-source usage.
+    if (!m_device.isHeadless())
     {
-        std::cerr << "Frame capture only supports R8G8B8A8_UNORM render targets." << std::endl;
+        std::cerr << "Vulkan frame capture requires a headless render target." << std::endl;
         return false;
     }
 

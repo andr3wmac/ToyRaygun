@@ -10,11 +10,10 @@
 #include <SDL_vulkan.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <iterator>
-#include <thread>
+#include <utility>
 
 using namespace toyraygun;
 
@@ -64,13 +63,14 @@ VulkanDevice::VulkanDevice() :
     m_immediateCommandPool(VK_NULL_HANDLE),
     m_immediateCommandBuffer(VK_NULL_HANDLE),
     m_immediateFence(VK_NULL_HANDLE),
-    m_width(0),
-    m_height(0),
+    m_renderTargetExtent{},
     m_renderTargetFormat(VK_FORMAT_R8G8B8A8_UNORM),
     m_swapchain(VK_NULL_HANDLE),
     m_presentMode(VK_PRESENT_MODE_FIFO_KHR),
     m_swapchainImageIndex(0),
     m_swapchainDirty(false),
+    m_swapchainDrawableExtent{},
+    m_firstPresentedImage(UINT32_MAX),
     m_validationErrors(0),
     m_validationWarnings(0)
 {
@@ -80,8 +80,7 @@ VulkanDevice::VulkanDevice() :
 bool VulkanDevice::init(SDL_Window* window, uint32_t width, uint32_t height, bool enableValidation, bool enableRaytracing)
 {
     m_window = window;
-    m_width = width;
-    m_height = height;
+    m_renderTargetExtent = { width, height };
     m_raytracingRequested = enableRaytracing;
 
     // The extensions every device needs. The raytracing ones are added in selectPhysicalDevice()
@@ -124,9 +123,11 @@ void VulkanDevice::destroy()
             vkDestroySemaphore(m_device, semaphore, nullptr);
         }
         m_renderFinishedSemaphores.clear();
+        destroyRetiredSwapchains(m_retiredSwapchains);
 
         for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
         {
+            destroyRetiredSwapchains(m_retiredAfterFrame[i]);
             vkDestroyFence(m_device, m_frameFences[i], nullptr);
             vkDestroySemaphore(m_device, m_imageAcquiredSemaphores[i], nullptr);
             m_frameFences[i] = VK_NULL_HANDLE;
@@ -688,9 +689,7 @@ bool VulkanDevice::createRenderTargets()
 {
     if (!isHeadless())
     {
-        // A window that starts minimized gets its swapchain on the first frame it's visible
-        // (createSwapchain() flags that case as dirty rather than failing).
-        return createSwapchain() || m_swapchainDirty;
+        return updateSwapchain() != SwapchainStatus::Error;
     }
 
     // Headless: offscreen images stand in for swapchain images, one per frame in flight.
@@ -699,7 +698,7 @@ bool VulkanDevice::createRenderTargets()
         std::string name = "Render target " + std::to_string(i);
         // Rendered to by post processing, then copied from for frame capture.
         VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        if (!createImage(m_renderTargets[i], m_width, m_height, m_renderTargetFormat, usage, name.c_str()))
+        if (!createImage(m_renderTargets[i], m_renderTargetExtent.width, m_renderTargetExtent.height, m_renderTargetFormat, usage, name.c_str()))
         {
             return false;
         }
@@ -712,12 +711,38 @@ bool VulkanDevice::createRenderTargets()
 // Swapchain
 // ---------------------------------------------------------------------------------------------
 
-bool VulkanDevice::createSwapchain()
+VulkanDevice::SwapchainStatus VulkanDevice::updateSwapchain()
 {
-    // Nothing may still be using the old swapchain's images.
-    vkDeviceWaitIdle(m_device);
+    if (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED)
+    {
+        return SwapchainStatus::Unavailable;
+    }
 
-    // Only the minimized case below sets this again. Any other failure is a real error.
+    int width = 0;
+    int height = 0;
+    SDL_Vulkan_GetDrawableSize(m_window, &width, &height);
+    if (width <= 0 || height <= 0)
+    {
+        return SwapchainStatus::Unavailable;
+    }
+
+    const VkExtent2D drawableExtent = { (uint32_t)width, (uint32_t)height };
+    if (m_swapchain == VK_NULL_HANDLE || m_swapchainDirty ||
+        drawableExtent.width != m_swapchainDrawableExtent.width ||
+        drawableExtent.height != m_swapchainDrawableExtent.height)
+    {
+        if (!createSwapchain(drawableExtent))
+        {
+            return m_swapchainDirty ? SwapchainStatus::Unavailable : SwapchainStatus::Error;
+        }
+        m_swapchainDrawableExtent = drawableExtent;
+    }
+    return SwapchainStatus::Ready;
+}
+
+bool VulkanDevice::createSwapchain(VkExtent2D drawableExtent)
+{
+    const bool wasDirty = m_swapchainDirty;
     m_swapchainDirty = false;
 
     VkSurfaceCapabilitiesKHR capabilities;
@@ -727,10 +752,8 @@ bool VulkanDevice::createSwapchain()
     VkExtent2D extent = capabilities.currentExtent;
     if (extent.width == UINT32_MAX)
     {
-        int drawableWidth = 0, drawableHeight = 0;
-        SDL_Vulkan_GetDrawableSize(m_window, &drawableWidth, &drawableHeight);
-        extent.width = std::min(std::max((uint32_t)drawableWidth, capabilities.minImageExtent.width), capabilities.maxImageExtent.width);
-        extent.height = std::min(std::max((uint32_t)drawableHeight, capabilities.minImageExtent.height), capabilities.maxImageExtent.height);
+        extent.width = std::clamp(drawableExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
+        extent.height = std::clamp(drawableExtent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
     }
 
     // Minimized: there's nothing to present to. Try again on a later frame.
@@ -739,6 +762,11 @@ bool VulkanDevice::createSwapchain()
         m_swapchainDirty = true;
         return false;
     }
+    if (m_swapchain != VK_NULL_HANDLE && !wasDirty &&
+        extent.width == m_renderTargetExtent.width && extent.height == m_renderTargetExtent.height)
+    {
+        return true;
+    }
 
     // Post processing renders into the swapchain images. Color attachment usage is the only one
     // every platform is guaranteed to support.
@@ -746,9 +774,14 @@ bool VulkanDevice::createSwapchain()
 
     // Format: 8 bit UNORM, since the post-processing shader does its own sRGB conversion (same as D3D12).
     uint32_t formatCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, nullptr);
+    VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, nullptr));
+    if (formatCount == 0)
+    {
+        std::cerr << "Vulkan surface has no supported formats." << std::endl;
+        return false;
+    }
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, formats.data());
+    VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, formats.data()));
 
     VkSurfaceFormatKHR surfaceFormat = formats[0];
     for (const VkSurfaceFormatKHR& format : formats)
@@ -765,9 +798,9 @@ bool VulkanDevice::createSwapchain()
     // converges as fast as possible. IMMEDIATE may tear, MAILBOX doesn't but drops frames, FIFO
     // (vsync) is always supported.
     uint32_t presentModeCount = 0;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(m_physicalDevice, m_surface, &presentModeCount, nullptr);
+    VK_CHECK(vkGetPhysicalDeviceSurfacePresentModesKHR(m_physicalDevice, m_surface, &presentModeCount, nullptr));
     std::vector<VkPresentModeKHR> presentModes(presentModeCount);
-    vkGetPhysicalDeviceSurfacePresentModesKHR(m_physicalDevice, m_surface, &presentModeCount, presentModes.data());
+    VK_CHECK(vkGetPhysicalDeviceSurfacePresentModesKHR(m_physicalDevice, m_surface, &presentModeCount, presentModes.data()));
 
     m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
     for (VkPresentModeKHR preferred : { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR })
@@ -793,8 +826,6 @@ bool VulkanDevice::createSwapchain()
         compositeAlpha = (VkCompositeAlphaFlagBitsKHR)(capabilities.supportedCompositeAlpha & ~(capabilities.supportedCompositeAlpha - 1));
     }
 
-    VkSwapchainKHR oldSwapchain = m_swapchain;
-
     VkSwapchainCreateInfoKHR createInfo = {};
     createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     createInfo.surface = m_surface;
@@ -809,21 +840,38 @@ bool VulkanDevice::createSwapchain()
     createInfo.compositeAlpha = compositeAlpha;
     createInfo.presentMode = m_presentMode;
     createInfo.clipped = VK_TRUE;
-    createInfo.oldSwapchain = oldSwapchain; // Lets the driver reuse resources when recreating.
+    createInfo.oldSwapchain = m_swapchain;
 
-    VK_CHECK(vkCreateSwapchainKHR(m_device, &createInfo, nullptr, &m_swapchain));
-
-    destroySwapchainImages();
-    if (oldSwapchain != VK_NULL_HANDLE)
+    // Wait for drawing to finish before releasing views and replacing the renderer's output images.
+    // The presentation engine can still hold the swapchain and its present-wait semaphores.
+    waitIdle();
+    for (auto& swapchains : m_retiredAfterFrame)
     {
-        vkDestroySwapchainKHR(m_device, oldSwapchain, nullptr);
+        destroyRetiredSwapchains(swapchains);
     }
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VkResult result = vkCreateSwapchainKHR(m_device, &createInfo, nullptr, &swapchain);
+    if (m_swapchain != VK_NULL_HANDLE)
+    {
+        // Passing oldSwapchain retires it even if creation fails.
+        destroySwapchainImages();
+        m_retiredSwapchains.push_back({ m_swapchain, std::move(m_renderFinishedSemaphores) });
+        m_renderFinishedSemaphores.clear();
+    }
+    m_swapchain = VK_NULL_HANDLE;
+    m_firstPresentedImage = UINT32_MAX;
+    if (result != VK_SUCCESS)
+    {
+        std::cerr << "Failed to create Vulkan swapchain: " << vkResultToString(result) << std::endl;
+        return false;
+    }
+    m_swapchain = swapchain;
 
     // The swapchain owns its images, we only create views of them.
     uint32_t swapchainImageCount = 0;
-    vkGetSwapchainImagesKHR(m_device, m_swapchain, &swapchainImageCount, nullptr);
+    VK_CHECK(vkGetSwapchainImagesKHR(m_device, m_swapchain, &swapchainImageCount, nullptr));
     std::vector<VkImage> images(swapchainImageCount);
-    vkGetSwapchainImagesKHR(m_device, m_swapchain, &swapchainImageCount, images.data());
+    VK_CHECK(vkGetSwapchainImagesKHR(m_device, m_swapchain, &swapchainImageCount, images.data()));
 
     m_swapchainImages.resize(swapchainImageCount);
     for (uint32_t i = 0; i < swapchainImageCount; ++i)
@@ -849,8 +897,7 @@ bool VulkanDevice::createSwapchain()
         setObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)image.view, name.c_str());
     }
 
-    // Semaphores are only ever added, never destroyed here: one could still be waited on by a
-    // pending present of the old swapchain, which vkDeviceWaitIdle doesn't cover.
+    // Each generation has its own semaphore for each presentable image.
     VkSemaphoreCreateInfo semaphoreInfo = {};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     while (m_renderFinishedSemaphores.size() < swapchainImageCount)
@@ -860,6 +907,7 @@ bool VulkanDevice::createSwapchain()
         m_renderFinishedSemaphores.push_back(semaphore);
     }
 
+    m_renderTargetExtent = extent;
     m_renderTargetFormat = surfaceFormat.format;
 
     static const char* presentModeNames[] = { "immediate", "mailbox", "fifo", "fifo relaxed" };
@@ -879,6 +927,19 @@ void VulkanDevice::destroySwapchainImages()
     m_swapchainImages.clear();
 }
 
+void VulkanDevice::destroyRetiredSwapchains(std::vector<RetiredSwapchain>& swapchains)
+{
+    for (const RetiredSwapchain& swapchain : swapchains)
+    {
+        vkDestroySwapchainKHR(m_device, swapchain.handle, nullptr);
+        for (VkSemaphore semaphore : swapchain.presentSemaphores)
+        {
+            vkDestroySemaphore(m_device, semaphore, nullptr);
+        }
+    }
+    swapchains.clear();
+}
+
 // ---------------------------------------------------------------------------------------------
 // Frame loop
 // ---------------------------------------------------------------------------------------------
@@ -893,16 +954,9 @@ VkCommandBuffer VulkanDevice::beginFrame()
 
     if (!isHeadless())
     {
-        if (m_swapchainDirty && !createSwapchain())
+        destroyRetiredSwapchains(m_retiredAfterFrame[m_frameSlot]);
+        if (m_swapchainDirty || m_swapchain == VK_NULL_HANDLE)
         {
-            if (!m_swapchainDirty)
-            {
-                std::cerr << "Failed to recreate the Vulkan swapchain." << std::endl;
-                std::abort();
-            }
-
-            // Minimized, don't spin the CPU while there's nothing to render to.
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
             return VK_NULL_HANDLE;
         }
 
@@ -922,6 +976,15 @@ VkCommandBuffer VulkanDevice::beginFrame()
         else
         {
             VK_CHECK_FATAL(result);
+        }
+
+        if (m_swapchainImageIndex == m_firstPresentedImage)
+        {
+            // Reacquiring the first presented image proves the previous swapchains are no longer
+            // presented once the acquire semaphore has been waited on. This frame's submission
+            // waits on it, so its fence tells us when the retired swapchains can be destroyed.
+            m_retiredAfterFrame[m_frameSlot].swap(m_retiredSwapchains);
+            m_firstPresentedImage = UINT32_MAX;
         }
     }
 
@@ -1003,6 +1066,10 @@ void VulkanDevice::endFrame(VkImageLayout renderTargetLayout, VkPipelineStageFla
         else
         {
             VK_CHECK_FATAL(result);
+        }
+        if (result != VK_ERROR_OUT_OF_DATE_KHR && m_firstPresentedImage == UINT32_MAX && !m_retiredSwapchains.empty())
+        {
+            m_firstPresentedImage = m_swapchainImageIndex;
         }
     }
 

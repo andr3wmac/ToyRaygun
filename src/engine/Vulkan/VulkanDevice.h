@@ -66,6 +66,10 @@ namespace toyraygun
             bool isRaytracingSupported() const { return m_raytracingSupported; }
             bool isRaytracingEnabled() const { return m_raytracingEnabled; }
 
+            enum class SwapchainStatus { Ready, Unavailable, Error };
+            // Updates the windowed render target before the renderer builds the frame and its UI.
+            SwapchainStatus updateSwapchain();
+
             // Frame loop.
             // beginFrame() waits until this frame slot's previous submission has finished, acquires a
             // swapchain image when windowed, and returns the frame's command buffer in the recording
@@ -107,6 +111,7 @@ namespace toyraygun
             VmaAllocator getAllocator() const { return m_allocator; }
             uint32_t getFrameSlot() const { return m_frameSlot; }
             Image& getRenderTarget() { return isHeadless() ? m_renderTargets[m_frameSlot] : m_swapchainImages[m_swapchainImageIndex]; }
+            VkExtent2D getRenderTargetExtent() const { return m_renderTargetExtent; }
             VkFormat getRenderTargetFormat() const { return m_renderTargetFormat; }
             const VkPhysicalDeviceRayTracingPipelinePropertiesKHR& getRayTracingProperties() const { return m_rayTracingProperties; }
             const VkPhysicalDeviceAccelerationStructurePropertiesKHR& getAccelerationStructureProperties() const { return m_accelerationStructureProperties; }
@@ -122,10 +127,15 @@ namespace toyraygun
             bool createFrameResources();
             bool createRenderTargets();
 
-            // Swapchain. createSwapchain() also recreates it, e.g. when it's out of date. It returns
-            // false without an error if the window currently has no area (minimized).
-            bool createSwapchain();
+            // A retired swapchain keeps the semaphores that may still be in use by presentation.
+            struct RetiredSwapchain
+            {
+                VkSwapchainKHR handle;
+                std::vector<VkSemaphore> presentSemaphores;
+            };
+            bool createSwapchain(VkExtent2D drawableExtent);
             void destroySwapchainImages();
+            void destroyRetiredSwapchains(std::vector<RetiredSwapchain>& swapchains);
 
             static VKAPI_ATTR VkBool32 VKAPI_CALL debugMessageCallback(
                 VkDebugUtilsMessageSeverityFlagBitsEXT severity,
@@ -165,8 +175,7 @@ namespace toyraygun
             VkFence m_immediateFence;
 
             // Render targets
-            uint32_t m_width;
-            uint32_t m_height;
+            VkExtent2D m_renderTargetExtent;
             VkFormat m_renderTargetFormat;
             Image m_renderTargets[kMaxFramesInFlight]; // Headless only.
 
@@ -180,6 +189,10 @@ namespace toyraygun
             std::vector<VkSemaphore> m_renderFinishedSemaphores;
             uint32_t m_swapchainImageIndex;
             bool m_swapchainDirty;
+            VkExtent2D m_swapchainDrawableExtent;
+            uint32_t m_firstPresentedImage;
+            std::vector<RetiredSwapchain> m_retiredSwapchains;
+            std::vector<RetiredSwapchain> m_retiredAfterFrame[kMaxFramesInFlight];
 
             // Validation message counts, reported on destroy.
             uint32_t m_validationErrors;

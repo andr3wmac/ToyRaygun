@@ -25,6 +25,7 @@ namespace toyraygun
             virtual void loadScene(Scene* scene);
 
             // Rendering
+            bool prepareWindowFrame() override;
             virtual void renderFrame();
 
             // Capture
@@ -88,6 +89,7 @@ namespace toyraygun
             VulkanDevice::Image m_raytracingOutput;
             VulkanDevice::Image m_accumulateOutput;
             bool createOutputTextures();
+            void destroyRenderTextures();
 
             // Random texture: per pixel random seeds (R32_UINT) for the raytracing shaders, generated
             // with the same rand() calls as D3D12 so both backends get the same seeds.
