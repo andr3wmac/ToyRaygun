@@ -4,6 +4,7 @@
  */
 
 #include "engine/Engine.h"
+#include "engine/FreeCamera.h"
 #include "engine/Renderer.h"
 #include "engine/Shader.h"
 using namespace toyraygun;
@@ -40,7 +41,7 @@ static void printUsage(const char* exeName)
     std::cout << std::endl;
 }
 
-static void drawUI(Engine* engine, Renderer* renderer)
+static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera)
 {
     const ImGuiIO& io = ImGui::GetIO();
 
@@ -50,8 +51,15 @@ static void drawUI(Engine* engine, Renderer* renderer)
     {
         ImGui::Text("Backend: %s", Engine::getBackendName(engine->getBackend()));
         ImGui::Text("Resolution: %d x %d", renderer->getWidth(), renderer->getHeight());
-        ImGui::Text("Frames accumulated: %d", renderer->getFrameIndex());
+        ImGui::Text("Samples accumulated: %d", renderer->getAccumulatedSamples());
         ImGui::Text("Frame time: %.2f ms (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
+
+        const bx::Vec3 position = camera.getPosition();
+        ImGui::Text("Camera: %.2f, %.2f, %.2f", position.x, position.y, position.z);
+
+        ImGui::Separator();
+        ImGui::TextDisabled("Right drag: look   WASD: move");
+        ImGui::TextDisabled("Q/E: down/up       Shift: faster");
     }
     ImGui::End();
 }
@@ -200,12 +208,15 @@ int main (int argc, char *args[])
     renderer->addShader(accumulateShader);
     renderer->addShader(postProcessingShader);
 
-    renderer->setCameraPosition(bx::Vec3(0.0f, 1.0f, 3.38f));
-    renderer->setCameraLookAt(bx::Vec3(0.0f, 1.0f, -1.0f));
+    FreeCamera camera;
+    camera.setPose(bx::Vec3(0.0f, 1.0f, 3.38f), bx::Vec3(0.0f, 1.0f, -1.0f));
+    renderer->setCamera(camera.getPosition(), camera.getLookAt());
 
     Scene* scene = createCornellBoxScene();
     renderer->loadScene(scene);
-    
+
+    Uint64 lastTime = SDL_GetPerformanceCounter();
+
     for (int frame = 0; frameCount == 0 || frame < frameCount; ++frame)
     {
         if (!headless)
@@ -215,13 +226,24 @@ int main (int argc, char *args[])
             {
                 break;
             }
+
+            // Clamped so a stall (e.g. dragging the window) doesn't teleport the camera.
+            const Uint64 now = SDL_GetPerformanceCounter();
+            const float deltaSeconds = bx::min((float)(now - lastTime) / (float)SDL_GetPerformanceFrequency(), 0.1f);
+            lastTime = now;
+
+            // Any camera change restarts accumulation (Renderer::updateCamera()).
+            if (camera.update(engine, deltaSeconds))
+            {
+                renderer->setCamera(camera.getPosition(), camera.getLookAt());
+            }
         }
 
         if (engine->isImGuiEnabled())
         {
             renderer->beginImGuiFrame();
             engine->beginImGuiFrame();
-            drawUI(engine, renderer);
+            drawUI(engine, renderer, camera);
             engine->endImGuiFrame();
         }
 

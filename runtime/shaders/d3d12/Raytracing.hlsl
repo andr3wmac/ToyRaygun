@@ -194,8 +194,14 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
     // Default
     if (materialID == MATERIAL_DEFAULT)
     {
-        float2 r = float2(halton(uniforms.frameIndex, 0),
-                          halton(uniforms.frameIndex, 1));
+        // Per pixel offset into the sample sequence, so neighbouring pixels sample different
+        // points on the light rather than all sharing one per frame.
+        uint offset = RandomTexture[DispatchRaysIndex().xy].x;
+
+        // Each bounce has 4 Halton dimensions after the 2 used for the camera ray's jitter: 2 for
+        // the light sample and 2 for the secondary ray. Same layout as the Metal shader.
+        float2 r = float2(halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 0),
+                          halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 1));
 
         LightSample light;
         light = sampleAreaLight(uniforms.light, r, hitPosition, vertexNormal);
@@ -216,7 +222,6 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
         float3 secondaryLightColor = 0.0f;
         if (payload.recursionDepth < MAX_BOUNCES)
         {
-            uint offset = RandomTexture[DispatchRaysIndex().xy].x;
             float2 bounceSample = float2(halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 2),
                                          halton(offset + uniforms.frameIndex, 2 + payload.recursionDepth * 4 + 3));
 

@@ -56,7 +56,13 @@ namespace toyraygun
             SDL_Window* m_window;
             SDL_Renderer* m_renderer;
 
+            // Mouse look state, see isMouseLookActive().
+            bool m_mouseLook;
+            float m_mouseLookDeltaX;
+            float m_mouseLookDeltaY;
+
             Engine();
+            void setMouseLook(bool active);
 
         public:
             static Engine* instance();
@@ -87,6 +93,16 @@ namespace toyraygun
             virtual int getHeight();
             virtual bool hasQuit();
             virtual void pollEvents();
+
+            // Input, gathered by pollEvents(). Input that ImGui is using (hovering or dragging one of
+            // its windows, typing into a text field) isn't reported here.
+            bool isKeyDown(SDL_Scancode key);
+
+            // Mouse look: active while the right mouse button is held after being pressed outside of
+            // any ImGui window. The cursor is hidden and locked (SDL relative mode) meanwhile, and the
+            // delta is the mouse movement in pixels since the previous pollEvents().
+            bool isMouseLookActive() { return m_mouseLook; }
+            void getMouseLookDelta(float& dxOut, float& dyOut);
 
             // Dear ImGui frame, only valid when isImGuiEnabled(). Build the UI between these, after
             // the renderer's beginImGuiFrame() and before its renderFrame().

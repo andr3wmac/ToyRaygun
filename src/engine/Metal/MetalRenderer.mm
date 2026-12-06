@@ -83,8 +83,6 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     CGSize _size;
     NSUInteger _uniformBufferOffset;
     NSUInteger _uniformBufferIndex;
-
-    unsigned int _frameIndex;
     
 @public
     toyraygun::MetalRenderer* _parent;
@@ -368,8 +366,6 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
                       bytesPerRow:sizeof(uint32_t) * size.width];
     
     randomTex.destroy();
-    
-    _frameIndex = 0;
 }
 
 - (void)updateUniforms {
@@ -395,7 +391,9 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     
     uniforms->width = (unsigned int)_size.width;
     uniforms->height = (unsigned int)_size.height;
-    uniforms->frameIndex = _frameIndex++;
+    // Shared with the other backends: Renderer::renderFrame() advances them and camera changes reset the sample count.
+    uniforms->frameIndex = (unsigned int)_parent->getFrameIndex();
+    uniforms->sampleCount = (unsigned int)_parent->getSampleCount();
     
 #if !TARGET_OS_IPHONE
     [_uniformBuffer didModifyRange:NSMakeRange(_uniformBufferOffset, alignedUniformsSize)];
@@ -688,8 +686,7 @@ void MetalRenderer::renderFrame()
     CAMetalLayer* swapchain = (CAMetalLayer*)_swapchain;
     _MetalRenderer* renderer = (_MetalRenderer*)_renderer;
 
-    // Base class house keeping, advances the frame index reported by getFrameIndex(). The shaders
-    // use _MetalRenderer's own frame index, so this doesn't change the image.
+    // Base class house keeping, sets the frame index and sample count before render: fills the uniforms.
     Renderer::renderFrame();
 
     @autoreleasepool

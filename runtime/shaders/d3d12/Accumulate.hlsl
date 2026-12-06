@@ -20,13 +20,13 @@ void accumulate(uint3 idx : SV_DispatchThreadID)
     float3 color = InputTexture[idx.xy].rgb;
 
     // Compute the average of all frames including the current frame
-    if (uniforms.frameIndex > 0)
+    if (uniforms.sampleCount > 0)
     {
         float3 prevColor = AccumulateTexture[idx.xy].rgb;
-        prevColor *= uniforms.frameIndex;
+        prevColor *= uniforms.sampleCount;
 
         color += prevColor;
-        color /= (uniforms.frameIndex + 1);
+        color /= (uniforms.sampleCount + 1);
     }
 
 	AccumulateTexture[idx.xy] = float4(color, 1.0f);

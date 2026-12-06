@@ -40,7 +40,10 @@ Engine::Engine() :
     m_headless(false),
     m_imguiEnabled(false),
     m_window(nullptr),
-    m_renderer(nullptr)
+    m_renderer(nullptr),
+    m_mouseLook(false),
+    m_mouseLookDeltaX(0.0f),
+    m_mouseLookDeltaY(0.0f)
 {
 
 }
@@ -341,11 +344,13 @@ bool Engine::hasQuit()
 
 void Engine::pollEvents()
 {
+    m_mouseLookDeltaX = 0.0f;
+    m_mouseLookDeltaY = 0.0f;
+
     SDL_Event e;
     while (SDL_PollEvent(&e) != 0)
     {
-        // ImGui sees every event. Check ImGui::GetIO().WantCaptureMouse / WantCaptureKeyboard
-        // before using input for anything else (e.g. camera controls).
+        // ImGui sees every event. While mouse look is active it ignores the mouse (see setMouseLook()).
         if (m_imguiEnabled)
         {
             ImGui_ImplSDL2_ProcessEvent(&e);
@@ -356,8 +361,81 @@ void Engine::pollEvents()
             case SDL_QUIT:
                 m_quit = true;
                 break;
+
+            case SDL_MOUSEBUTTONDOWN:
+                // Clicks on ImGui windows are ImGui's. WantCaptureMouse is from the last ImGui frame,
+                // i.e. what was under the cursor when the button went down.
+                if (e.button.button == SDL_BUTTON_RIGHT && !(m_imguiEnabled && ImGui::GetIO().WantCaptureMouse))
+                {
+                    setMouseLook(true);
+                }
+                break;
+
+            case SDL_MOUSEBUTTONUP:
+                if (e.button.button == SDL_BUTTON_RIGHT)
+                {
+                    setMouseLook(false);
+                }
+                break;
+
+            case SDL_MOUSEMOTION:
+                if (m_mouseLook)
+                {
+                    m_mouseLookDeltaX += (float)e.motion.xrel;
+                    m_mouseLookDeltaY += (float)e.motion.yrel;
+                }
+                break;
+
+            case SDL_WINDOWEVENT:
+                // The button up may never arrive (e.g. alt-tab while looking).
+                if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+                {
+                    setMouseLook(false);
+                }
+                break;
         }
     }
+}
+
+void Engine::setMouseLook(bool active)
+{
+    if (m_mouseLook == active)
+    {
+        return;
+    }
+
+    m_mouseLook = active;
+
+    // Relative mode hides the cursor and reports unbounded motion, so looking isn't stopped by the
+    // cursor reaching the edge of the window or screen.
+    SDL_SetRelativeMouseMode(active ? SDL_TRUE : SDL_FALSE);
+
+    // Keep ImGui from reacting to the (hidden) cursor sweeping over its windows meanwhile.
+    if (m_imguiEnabled)
+    {
+        const ImGuiConfigFlags flags = ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
+        ImGuiIO& io = ImGui::GetIO();
+        io.ConfigFlags = active ? (io.ConfigFlags | flags) : (io.ConfigFlags & ~flags);
+    }
+}
+
+bool Engine::isKeyDown(SDL_Scancode key)
+{
+    // Keys typed into ImGui (e.g. a focused text field) aren't for anything else.
+    if (m_imguiEnabled && ImGui::GetIO().WantCaptureKeyboard)
+    {
+        return false;
+    }
+
+    // Updated by SDL_PollEvent() in pollEvents().
+    const Uint8* state = SDL_GetKeyboardState(nullptr);
+    return state[key] != 0;
+}
+
+void Engine::getMouseLookDelta(float& dxOut, float& dyOut)
+{
+    dxOut = m_mouseLookDeltaX;
+    dyOut = m_mouseLookDeltaY;
 }
 
 void Engine::beginImGuiFrame()

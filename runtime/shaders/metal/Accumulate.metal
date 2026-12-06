@@ -26,12 +26,12 @@ kernel void accumulate(uint2 tid [[thread_position_in_grid]],
         float3 color = renderTex.read(tid).xyz;
 
         // Compute the average of all frames including the current frame
-        if (uniforms.frameIndex > 0) {
+        if (uniforms.sampleCount > 0) {
             float3 prevColor = prevTex.read(tid).xyz;
-            prevColor *= uniforms.frameIndex;
+            prevColor *= uniforms.sampleCount;
             
             color += prevColor;
-            color /= (uniforms.frameIndex + 1);
+            color /= (uniforms.sampleCount + 1);
         }
         
         accumTex.write(float4(color, 1.0f), tid);

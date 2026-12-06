@@ -12,6 +12,9 @@ using namespace toyraygun;
 
 Renderer::Renderer() :
     m_frameIndex(0),
+    m_sampleCount(0),
+    m_framesRendered(0),
+    m_accumulatedSamples(0),
     m_captureRequested(false),
     m_imguiInitialized(false),
     m_eye(0.0f, 0.0, 0.0f),
@@ -62,7 +65,13 @@ Shader* Renderer::getShader(std::string path)
 
 void Renderer::renderFrame()
 {
-    m_frameIndex++;
+    m_frameIndex = m_framesRendered++;
+    m_sampleCount = m_accumulatedSamples++;
+}
+
+void Renderer::resetAccumulation()
+{
+    m_accumulatedSamples = 0;
 }
 
 void Renderer::beginImGuiFrame()
@@ -73,6 +82,7 @@ void Renderer::beginImGuiFrame()
 void Renderer::fillUniforms(Uniforms& uniforms)
 {
     uniforms.frameIndex = m_frameIndex;
+    uniforms.sampleCount = m_sampleCount;
     uniforms.width = m_width;
     uniforms.height = m_height;
 
@@ -121,6 +131,13 @@ bx::Vec3 Renderer::getCameraPosition()
     return m_eye;
 }
 
+void Renderer::setCamera(bx::Vec3 position, bx::Vec3 lookAt)
+{
+    m_eye = position;
+    m_at = lookAt;
+    updateCamera();
+}
+
 void Renderer::setCameraPosition(bx::Vec3 position)
 {
     m_eye = position;
@@ -138,4 +155,7 @@ void Renderer::updateCamera()
     bx::mtxLookAt(m_viewMtx, m_eye, m_at, m_up, bx::Handedness::Right);
     bx::mtxProj(m_projMtx, 45.0f, m_aspectRatio, 1.0f, 125.0f, true, bx::Handedness::Right);
     bx::mtxMul(m_viewProjMtx, m_viewMtx, m_projMtx);
+
+    // The accumulated image was rendered from the old viewpoint.
+    resetAccumulation();
 }

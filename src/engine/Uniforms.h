@@ -89,6 +89,7 @@ namespace toyraygun
         unsigned int width;
         unsigned int height;
         unsigned int frameIndex;
+        unsigned int sampleCount;
         Camera camera;
         AreaLight light;
     };

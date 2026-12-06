@@ -28,7 +28,15 @@ struct Uniforms
 {
     unsigned int width;
     unsigned int height;
+
+    // Frames rendered before this one. Never reset, it's the index into the low discrepancy
+    // (Halton) sample sequence, so every frame draws new samples, including after the camera moves.
     unsigned int frameIndex;
+
+    // Samples already in the running average, not counting this frame's. 0 means this frame replaces
+    // the accumulated image rather than being averaged into it. Reset whenever the camera changes.
+    unsigned int sampleCount;
+
     Camera camera;
     AreaLight light;
 };
