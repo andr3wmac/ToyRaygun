@@ -231,7 +231,7 @@ void D3D12Device::CreateDeviceResources()
 }
 
 // These resources need to be recreated every time the window size is changed.
-void D3D12Device::CreateWindowSizeDependentResources()
+void D3D12Device::createWindowSizeDependentResources()
 {
     // Wait until all previous GPU work is complete.
     WaitForGpu();
@@ -462,7 +462,7 @@ bool D3D12Device::UpdateWindowSize()
     }
 
     m_outputSize = clientSize;
-    CreateWindowSizeDependentResources();
+    createWindowSizeDependentResources();
     return true;
 }
 
@@ -502,7 +502,7 @@ void D3D12Device::HandleDeviceLost()
 #endif
     InitializeDXGIAdapter();
     CreateDeviceResources();
-    CreateWindowSizeDependentResources();
+    createWindowSizeDependentResources();
 
     if (m_deviceNotify)
     {

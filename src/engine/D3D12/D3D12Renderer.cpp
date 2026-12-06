@@ -36,8 +36,8 @@ bool D3D12Renderer::init()
 {
     Renderer::init();
 
-    ReleaseWindowSizeDependentResources();
-    ReleaseDeviceDependentResources();
+    releaseWindowSizeDependentResources();
+    releaseDeviceDependentResources();
 
     m_device = std::make_unique<D3D12Device>(
         DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -78,7 +78,7 @@ bool D3D12Renderer::init()
     }
 
     m_device->CreateDeviceResources();
-    m_device->CreateWindowSizeDependentResources();
+    m_device->createWindowSizeDependentResources();
 
     if (toyraygun::Engine::instance()->isImGuiEnabled() && !initImGui())
     {
@@ -117,35 +117,35 @@ void D3D12Renderer::loadScene(toyraygun::Scene* scene)
     if (hardwareRaytracing)
     {
         // Create raytracing interfaces: raytracing device and commandlist.
-        CreateRaytracingInterfaces();
+        createRaytracingInterfaces();
 
         // Create a raytracing pipeline state object which defines the binding of shaders, state and resources to be used during raytracing.
         createRaytracingPipeline();
     }
 
     // Create a heap for descriptors.
-    CreateDescriptorHeap();
+    createDescriptorHeap();
 
     // Build geometry to be used in the sample.
-    BuildGeometry(scene);
+    buildGeometry(scene);
 
     if (hardwareRaytracing)
     {
         // Build raytracing acceleration structures from the generated geometry.
-        BuildAccelerationStructures();
+        buildAccelerationStructures();
     }
 
     // Create constant buffers for the geometry and the scene.
-    CreateConstantBuffers();
+    createConstantBuffers();
 
     if (hardwareRaytracing)
     {
         // Build shader tables, which define shaders and their local root arguments.
-        BuildShaderTables();
+        buildShaderTables();
     }
 
     // Create an output 2D texture to store the raytracing result to.
-    CreateWindowSizeDependentResources();
+    createWindowSizeDependentResources();
 
     // Create Pipelines
     createAccumulatePipeline();
@@ -153,7 +153,7 @@ void D3D12Renderer::loadScene(toyraygun::Scene* scene)
 }
 
 // Create constant buffers.
-void D3D12Renderer::CreateConstantBuffers()
+void D3D12Renderer::createConstantBuffers()
 {
     auto device = m_device->GetD3DDevice();
     auto frameCount = m_device->GetBackBufferCount();
@@ -179,7 +179,7 @@ void D3D12Renderer::CreateConstantBuffers()
     ThrowIfFailed(m_perFrameConstants->Map(0, nullptr, reinterpret_cast<void**>(&m_mappedConstantData)));
 }
 
-void D3D12Renderer::SerializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig)
+void D3D12Renderer::serializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig)
 {
     auto device = m_device->GetD3DDevice();
     ComPtr<ID3DBlob> blob;
@@ -190,7 +190,7 @@ void D3D12Renderer::SerializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& d
 }
 
 // Create raytracing device and command list.
-void D3D12Renderer::CreateRaytracingInterfaces()
+void D3D12Renderer::createRaytracingInterfaces()
 {
     auto device = m_device->GetD3DDevice();
     auto commandList = m_device->GetCommandList();
@@ -201,7 +201,7 @@ void D3D12Renderer::CreateRaytracingInterfaces()
 
 // Local root signature and shader association
 // This is a root signature that enables a shader to have unique arguments that come from shader tables.
-void D3D12Renderer::CreateLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline)
+void D3D12Renderer::createLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline)
 {
     // Ray gen and miss shaders in this sample are not using a local root signature and thus one is not associated with them.
 
@@ -231,7 +231,7 @@ void D3D12Renderer::createTexture(D3D12Texture& texture, DXGI_FORMAT format)
     NAME_D3D12_OBJECT(texture.resource);
 
     D3D12_CPU_DESCRIPTOR_HANDLE uavDescriptorHandle;
-    texture.uavHeapIndex = AllocateDescriptor(&uavDescriptorHandle, texture.uavHeapIndex);
+    texture.uavHeapIndex = allocateDescriptor(&uavDescriptorHandle, texture.uavHeapIndex);
     D3D12_UNORDERED_ACCESS_VIEW_DESC UAVDesc = {};
     UAVDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     device->CreateUnorderedAccessView(texture.resource.Get(), nullptr, &UAVDesc, uavDescriptorHandle);
@@ -239,7 +239,7 @@ void D3D12Renderer::createTexture(D3D12Texture& texture, DXGI_FORMAT format)
 
     // Describe and create a SRV for the texture.
     D3D12_CPU_DESCRIPTOR_HANDLE srvDescriptorHandle;
-    texture.srvHeapIndex = AllocateDescriptor(&srvDescriptorHandle, texture.srvHeapIndex);
+    texture.srvHeapIndex = allocateDescriptor(&srvDescriptorHandle, texture.srvHeapIndex);
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srvDesc.Format = format;
@@ -249,7 +249,7 @@ void D3D12Renderer::createTexture(D3D12Texture& texture, DXGI_FORMAT format)
     texture.srvGPUHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(m_descriptorHeap->GetGPUDescriptorHandleForHeapStart(), texture.srvHeapIndex, m_descriptorSize);
 }
 
-void D3D12Renderer::CreateDescriptorHeap()
+void D3D12Renderer::createDescriptorHeap()
 {
     auto device = m_device->GetD3DDevice();
 
@@ -273,7 +273,7 @@ void D3D12Renderer::CreateDescriptorHeap()
 }
 
 // Build geometry used in the sample.
-void D3D12Renderer::BuildGeometry(toyraygun::Scene* scene)
+void D3D12Renderer::buildGeometry(toyraygun::Scene* scene)
 {
     auto device = m_device->GetD3DDevice();
 
@@ -302,13 +302,13 @@ void D3D12Renderer::BuildGeometry(toyraygun::Scene* scene)
     AllocateUploadBuffer(device, materialIDs.data(), sizeof(uint32_t) * materialIDs.size(), &m_materialIDBuffer.resource);
 
     // Raw (ByteAddressBuffer) views count elements in 32-bit words.
-    CreateBufferSRV(&m_indexBuffer, (sizeof(Index) * indices.size()) / sizeof(uint32_t), 0);
-    CreateBufferSRV(&m_vertexBuffer, vertices.size(), sizeof(Vertex));
-    CreateBufferSRV(&m_materialIDBuffer, materialIDs.size(), sizeof(uint32_t));
+    createBufferSRV(&m_indexBuffer, (sizeof(Index) * indices.size()) / sizeof(uint32_t), 0);
+    createBufferSRV(&m_vertexBuffer, vertices.size(), sizeof(Vertex));
+    createBufferSRV(&m_materialIDBuffer, materialIDs.size(), sizeof(uint32_t));
 }
 
 // Build acceleration structures needed for raytracing.
-void D3D12Renderer::BuildAccelerationStructures()
+void D3D12Renderer::buildAccelerationStructures()
 {
     auto device = m_device->GetD3DDevice();
     auto commandList = m_device->GetCommandList();
@@ -419,7 +419,7 @@ void D3D12Renderer::BuildAccelerationStructures()
 
 // Build shader tables.
 // This encapsulates all shader records - shaders and the arguments for their local root signatures.
-void D3D12Renderer::BuildShaderTables()
+void D3D12Renderer::buildShaderTables()
 {
     auto device = m_device->GetD3DDevice();
 
@@ -487,7 +487,7 @@ void D3D12Renderer::createOutputTextures()
 }
 
 // Create resources that are dependent on the size of the main window.
-void D3D12Renderer::CreateWindowSizeDependentResources()
+void D3D12Renderer::createWindowSizeDependentResources()
 {
     createRandomTexture();
     createOutputTextures();
@@ -495,7 +495,7 @@ void D3D12Renderer::CreateWindowSizeDependentResources()
 }
 
 // Release resources that are dependent on the size of the main window.
-void D3D12Renderer::ReleaseWindowSizeDependentResources()
+void D3D12Renderer::releaseWindowSizeDependentResources()
 {
     m_raytracingOutput.resource.Reset();
     m_accumulateOutput.resource.Reset();
@@ -506,7 +506,7 @@ void D3D12Renderer::ReleaseWindowSizeDependentResources()
 }
 
 // Release all resources that depend on the device.
-void D3D12Renderer::ReleaseDeviceDependentResources()
+void D3D12Renderer::releaseDeviceDependentResources()
 {
     m_raytracingGlobalRootSignature.Reset();
     m_raytracingLocalRootSignature.Reset();
@@ -536,7 +536,7 @@ void D3D12Renderer::ReleaseDeviceDependentResources()
     m_postProcessingOutput.Reset();
 }
 
-void D3D12Renderer::RecreateD3D()
+void D3D12Renderer::recreateD3D()
 {
     // Give GPU a chance to finish its execution in progress.
     try
@@ -558,8 +558,8 @@ bool D3D12Renderer::prepareWindowFrame()
         const RECT outputSize = m_device->GetOutputSize();
         setViewportSize(outputSize.right, outputSize.bottom);
         updateCamera();
-        ReleaseWindowSizeDependentResources();
-        CreateWindowSizeDependentResources();
+        releaseWindowSizeDependentResources();
+        createWindowSizeDependentResources();
     }
 
     return m_device->IsWindowVisible();
@@ -692,8 +692,8 @@ void D3D12Renderer::destroy()
 
     shutdownImGui();
 
-    ReleaseWindowSizeDependentResources();
-    ReleaseDeviceDependentResources();
+    releaseWindowSizeDependentResources();
+    releaseDeviceDependentResources();
 
     // Releases the swap chain, queue and device. Resources not covered above (e.g. the
     // post processing pipeline) still hold device references until the renderer is deleted,
@@ -703,7 +703,7 @@ void D3D12Renderer::destroy()
 
 // Allocate a descriptor and return its index. 
 // If the passed descriptorIndexToUse is valid, it will be used instead of allocating a new one.
-UINT D3D12Renderer::AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse)
+UINT D3D12Renderer::allocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse)
 {
     auto descriptorHeapCpuBase = m_descriptorHeap->GetCPUDescriptorHandleForHeapStart();
     if (descriptorIndexToUse >= m_descriptorHeap->GetDesc().NumDescriptors)
@@ -715,7 +715,7 @@ UINT D3D12Renderer::AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescripto
 }
 
 // Create SRV for a buffer.
-UINT D3D12Renderer::CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize)
+UINT D3D12Renderer::createBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize)
 {
     auto device = m_device->GetD3DDevice();
 
@@ -736,7 +736,7 @@ UINT D3D12Renderer::CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UIN
         srvDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
         srvDesc.Buffer.StructureByteStride = elementSize;
     }
-    UINT descriptorIndex = AllocateDescriptor(&buffer->cpuDescriptorHandle);
+    UINT descriptorIndex = allocateDescriptor(&buffer->cpuDescriptorHandle);
     device->CreateShaderResourceView(buffer->resource.Get(), &srvDesc, buffer->cpuDescriptorHandle);
     buffer->gpuDescriptorHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(m_descriptorHeap->GetGPUDescriptorHandleForHeapStart(), descriptorIndex, m_descriptorSize);
     return descriptorIndex;
@@ -781,7 +781,7 @@ void D3D12Renderer::createRandomTexture()
     commandList->ResourceBarrier(1, &textureBarrier);
 
     D3D12_CPU_DESCRIPTOR_HANDLE uavDescriptorHandle;
-    m_randomTexture.uavHeapIndex = AllocateDescriptor(&uavDescriptorHandle, m_randomTexture.uavHeapIndex);
+    m_randomTexture.uavHeapIndex = allocateDescriptor(&uavDescriptorHandle, m_randomTexture.uavHeapIndex);
     D3D12_UNORDERED_ACCESS_VIEW_DESC UAVDesc = {};
     UAVDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     device->CreateUnorderedAccessView(m_randomTexture.resource.Get(), nullptr, &UAVDesc, uavDescriptorHandle);
@@ -819,7 +819,7 @@ void D3D12Renderer::createRaytracingPipeline()
         rootParameters[6].InitAsDescriptorTable(1, &ranges[4]); // MaterialIDs
 
         CD3DX12_ROOT_SIGNATURE_DESC globalRootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters);
-        SerializeAndCreateRootSignature(globalRootSignatureDesc, &m_raytracingGlobalRootSignature);
+        serializeAndCreateRootSignature(globalRootSignatureDesc, &m_raytracingGlobalRootSignature);
     }
 
     // Local Root Signature would go here but not currently in use.
@@ -907,7 +907,7 @@ void D3D12Renderer::createRaytracingPipeline()
     // [4]: Local Root Signature
     // [5]: Subobject to Exports Association
     // This is a root signature that enables a shader to have unique arguments that come from shader tables.
-    CreateLocalRootSignatureSubobjects(&raytracingPipeline);
+    createLocalRootSignatureSubobjects(&raytracingPipeline);
 
     // [6]: Global Root Signature
     // This is a root signature that is shared across all raytracing shaders invoked during a DispatchRays() call.
@@ -993,7 +993,7 @@ void D3D12Renderer::createAccumulatePipeline()
         rootParameters[2].InitAsConstantBufferView(0);
 
         CD3DX12_ROOT_SIGNATURE_DESC accumRootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters);
-        SerializeAndCreateRootSignature(accumRootSignatureDesc, &m_accumulateRootSignature);
+        serializeAndCreateRootSignature(accumRootSignatureDesc, &m_accumulateRootSignature);
     }
 
     Shader* accumulateShader = getShader("Accumulate");
@@ -1066,7 +1066,7 @@ void D3D12Renderer::createPostProcessingPipeline()
         sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
         CD3DX12_ROOT_SIGNATURE_DESC accumRootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters, 1, &sampler, rootSignatureFlags);
-        SerializeAndCreateRootSignature(accumRootSignatureDesc, &m_postProcessingRootSignature);
+        serializeAndCreateRootSignature(accumRootSignatureDesc, &m_postProcessingRootSignature);
     }
 
     Shader* postProcessingShader = getShader("PostProcessing");
@@ -1111,7 +1111,7 @@ void D3D12Renderer::createPostProcessingPipeline()
     };
 
     AllocateUploadBuffer(device, vertices, sizeof(vertices), &m_quadVertexBuffer.resource);
-    CreateBufferSRV(&m_quadVertexBuffer, _countof(vertices), sizeof(QuadVertex));
+    createBufferSRV(&m_quadVertexBuffer, _countof(vertices), sizeof(QuadVertex));
 
     m_quadVertexBufferView.BufferLocation = m_quadVertexBuffer.resource->GetGPUVirtualAddress();
     m_quadVertexBufferView.StrideInBytes = sizeof(QuadVertex);
@@ -1177,10 +1177,12 @@ bool D3D12Renderer::initImGui()
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     heapDesc.NumDescriptors = kImGuiSrvHeapSize;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+
     if (FAILED(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_imguiSrvHeap))))
     {
         return false;
     }
+
     NAME_D3D12_OBJECT(m_imguiSrvHeap);
     m_imguiSrvDescriptorSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
@@ -1201,6 +1203,7 @@ bool D3D12Renderer::initImGui()
     initInfo.SrvDescriptorHeap = m_imguiSrvHeap.Get();
     initInfo.SrvDescriptorAllocFn = &D3D12Renderer::allocImGuiSrv;
     initInfo.SrvDescriptorFreeFn = &D3D12Renderer::freeImGuiSrv;
+
     if (!ImGui_ImplDX12_Init(&initInfo))
     {
         m_imguiSrvHeap.Reset();

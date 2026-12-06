@@ -45,7 +45,7 @@ class D3D12Device
         bool IsRaytracingSupported();
         void SetAdapterOverride(UINT adapterID) { m_adapterIDoverride = adapterID; }
         void CreateDeviceResources();
-        void CreateWindowSizeDependentResources();
+        void createWindowSizeDependentResources();
         // Pass a null window to render headless into offscreen targets instead of a swap chain.
         void SetWindow(HWND window, int width, int height);
         bool UpdateWindowSize();

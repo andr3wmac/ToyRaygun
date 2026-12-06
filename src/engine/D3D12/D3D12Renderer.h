@@ -158,18 +158,18 @@ class D3D12Renderer : public toyraygun::Renderer
         void createTexture(D3D12Texture& texture, DXGI_FORMAT format);
 
         // Other
-        void RecreateD3D();
-        void CreateConstantBuffers();
-        void CreateWindowSizeDependentResources();
-        void ReleaseDeviceDependentResources();
-        void ReleaseWindowSizeDependentResources();
-        void CreateRaytracingInterfaces();
-        void SerializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig);
-        void CreateLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline);
-        void CreateDescriptorHeap();
-        void BuildGeometry(toyraygun::Scene* scene);
-        void BuildAccelerationStructures();
-        void BuildShaderTables();
-        UINT AllocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);
-        UINT CreateBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize);
+        void recreateD3D();
+        void createConstantBuffers();
+        void createWindowSizeDependentResources();
+        void releaseDeviceDependentResources();
+        void releaseWindowSizeDependentResources();
+        void createRaytracingInterfaces();
+        void serializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig);
+        void createLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline);
+        void createDescriptorHeap();
+        void buildGeometry(toyraygun::Scene* scene);
+        void buildAccelerationStructures();
+        void buildShaderTables();
+        UINT allocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);
+        UINT createBufferSRV(D3D12Buffer* buffer, size_t numElements, UINT elementSize);
 };
