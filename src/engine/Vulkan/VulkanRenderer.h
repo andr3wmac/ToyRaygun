@@ -35,6 +35,11 @@ namespace toyraygun
         private:
             VulkanDevice m_device;
 
+            // The pipeline stage that traces rays and so reads the scene and writes the raytracing
+            // output: the raytracing pipeline in hardware mode, compute in software mode. Raytracing
+            // stages can't be used at all when the device doesn't have the raytracing extensions.
+            VkPipelineStageFlags2 getRaytracingStage() const;
+
             // Uniforms
             // One buffer per frame in flight: the CPU writes frame N+1's values while the GPU may
             // still be reading frame N's. Persistently mapped, like D3D12's upload heap constants.
@@ -52,10 +57,10 @@ namespace toyraygun
             bool createShaderModules();
             VkShaderModule createShaderModule(const char* shaderName, ShaderFunctionType functionType);
 
-            // Descriptors: what each pass's shaders can access, the counterpart of a D3D12 root
-            // signature. Each pass has a set layout (the bindings, matching [[vk::binding]] in the
-            // HLSL), a pipeline layout built from it, and one descriptor set per frame in flight
-            // because each frame points at its own uniform buffer.
+            // Descriptors: what each pass's shaders can access, the counterpart of a D3D12 root signature. 
+            // The raytracing layout only exists in hardware mode, writes to a layout that doesn't exist are skipped. 
+            // Each pass has a set layout (the bindings, matching [[vk::binding]] in the HLSL), a pipeline layout built 
+            // from it, and one descriptor set per frame in flight because each frame points at its own uniform buffer.
             struct PassLayout
             {
                 VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;

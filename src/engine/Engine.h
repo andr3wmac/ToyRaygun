@@ -64,6 +64,10 @@ namespace toyraygun
             Engine();
             void setMouseLook(bool active);
 
+            // Window and the ImGui SDL2 platform backend attached to it, for the current backend.
+            bool createWindow(int x, int y);
+            bool initImGuiPlatform();
+
         public:
             static Engine* instance();
             static void initPIXDebugger();
@@ -86,6 +90,13 @@ namespace toyraygun
             // When headless no window is created and the renderer draws to offscreen targets.
             virtual bool init(int width, int height, RenderBackend backend, bool headless = false);
             virtual void destroy();
+
+            // Switching backend at runtime. The caller destroys and deletes the renderer (and so its shaders) first, 
+            // then calls setBackend() and creates new ones with createRenderer() and createShader(). setBackend() 
+            // replaces the window with a new one in the same place, the ImGui context carries over. D3D12 and Vulkan 
+            // can switch between each other, Metal is the only backend on its platform.
+            bool canSwitchToBackend(RenderBackend backend);
+            bool setBackend(RenderBackend backend);
 
             virtual RenderBackend getBackend();
             virtual bool isHeadless();

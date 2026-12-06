@@ -35,7 +35,12 @@ Texture Texture::generateRandomTexture(int width, int height, int channels)
     randomTexture.init(width, height, channels);
     
     uint8_t* randomValues = randomTexture.getBufferPointer();
-    
+
+    // Fixed seed so every renderer gets the same seeds, including one recreated at runtime after
+    // switching backend or raytracing mode. 1 is the C standard's default seed, so this matches
+    // what the very first call produced before the seed was set explicitly.
+    srand(1);
+
     for (int i = 0; i < (width * height * channels); i++)
     {
         randomValues[i] = rand() % (1024 * 1024);

@@ -239,13 +239,38 @@ bool Engine::init(int width, int height, RenderBackend backend, bool headless)
         return false;
     }
 
+    if (!createWindow(32, 32))
+    {
+        return false;
+    }
+
+    // Dear ImGui context and its SDL2 platform backend (input, window size, DPI, clipboard). 
+    // The renderer sets up the matching renderer backend for its API in Renderer::init().
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr; // Don't write imgui.ini into the runtime folder.
+    ImGui::StyleColorsDark();
+
+    if (!initImGuiPlatform())
+    {
+        ImGui::DestroyContext();
+        return false;
+    }
+
+    m_imguiEnabled = true;
+    return true;
+}
+
+bool Engine::createWindow(int x, int y)
+{
+    // Vulkan needs SDL_WINDOW_VULKAN to create a surface.
     Uint32 windowFlags = SDL_WINDOW_ALLOW_HIGHDPI;
     if (m_backend == RenderBackend::Vulkan)
     {
         windowFlags |= SDL_WINDOW_VULKAN;
     }
 
-    m_window = SDL_CreateWindow("Toy Raygun", 32, 32, m_width, m_height, windowFlags);
+    m_window = SDL_CreateWindow("Toy Raygun", x, y, m_width, m_height, windowFlags);
     if (m_window == nullptr)
     {
         std::cout << "Failed to create window: " << SDL_GetError() << std::endl;
@@ -265,31 +290,25 @@ bool Engine::init(int width, int height, RenderBackend backend, bool headless)
         }
     }
 
-    // Dear ImGui context and its SDL2 platform backend (input, window size, DPI, clipboard). The
-    // renderer sets up the matching renderer backend for its API in Renderer::init().
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGui::GetIO().IniFilename = nullptr; // Don't write imgui.ini into the runtime folder.
-    ImGui::StyleColorsDark();
+    return true;
+}
 
-    bool imguiPlatformInit = false;
+bool Engine::initImGuiPlatform()
+{
+    bool initialized = false;
     switch (m_backend)
     {
-        case RenderBackend::D3D12:  imguiPlatformInit = ImGui_ImplSDL2_InitForD3D(m_window);    break;
-        case RenderBackend::Metal:  imguiPlatformInit = ImGui_ImplSDL2_InitForMetal(m_window);  break;
-        case RenderBackend::Vulkan: imguiPlatformInit = ImGui_ImplSDL2_InitForVulkan(m_window); break;
+        case RenderBackend::D3D12:  initialized = ImGui_ImplSDL2_InitForD3D(m_window);    break;
+        case RenderBackend::Metal:  initialized = ImGui_ImplSDL2_InitForMetal(m_window);  break;
+        case RenderBackend::Vulkan: initialized = ImGui_ImplSDL2_InitForVulkan(m_window); break;
         default: break;
     }
 
-    if (!imguiPlatformInit)
+    if (!initialized)
     {
         std::cout << "Failed to initialize the ImGui SDL2 backend." << std::endl;
-        ImGui::DestroyContext();
-        return false;
     }
-
-    m_imguiEnabled = true;
-    return true;
+    return initialized;
 }
 
 void Engine::destroy()
@@ -315,6 +334,61 @@ void Engine::destroy()
     }
 
     SDL_Quit();
+}
+
+bool Engine::canSwitchToBackend(RenderBackend backend)
+{
+    return isBackendAvailable(backend) && backend != RenderBackend::Metal && m_backend != RenderBackend::Metal;
+}
+
+bool Engine::setBackend(RenderBackend backend)
+{
+    if (!canSwitchToBackend(backend))
+    {
+        return false;
+    }
+
+    if (backend == m_backend || m_window == nullptr)
+    {
+        m_backend = backend;
+        return true;
+    }
+
+    // Each backend gets a new window. Windows can't hand a window over from D3D12 to Vulkan: once
+    // a DXGI flip model swap chain has presented to a window, the compositor keeps showing that
+    // swap chain's last frame, and frames Vulkan presents (through the driver's own path) never
+    // appear, even after the swap chain is released.
+    int x = 0;
+    int y = 0;
+    SDL_GetWindowPosition(m_window, &x, &y);
+
+    setMouseLook(false);
+    if (m_imguiEnabled)
+    {
+        ImGui_ImplSDL2_Shutdown();
+    }
+    SDL_DestroyWindow(m_window);
+    m_window = nullptr;
+
+    const RenderBackend previous = m_backend;
+    m_backend = backend;
+    bool created = createWindow(x, y);
+    if (!created)
+    {
+        // E.g. no Vulkan loader for a Vulkan window. Put the previous backend's window back.
+        m_backend = previous;
+        if (!createWindow(x, y))
+        {
+            m_quit = true;
+        }
+    }
+
+    if (m_window != nullptr && m_imguiEnabled && !initImGuiPlatform())
+    {
+        m_quit = true;
+    }
+
+    return created;
 }
 
 RenderBackend Engine::getBackend()

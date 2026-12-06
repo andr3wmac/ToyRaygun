@@ -16,6 +16,8 @@ A fun project to explore the differences between DirectX 12, Metal, and Vulkan r
 - Direct lighting with shadows
 - Multi-bounce lighting
 - Dear ImGui overlay (windowed only)
+- Free-view camera (WASD + right mouse drag)
+- Switching backend (D3D12 / Vulkan) and raytracing mode (hardware / software) at runtime from the overlay
 
 # To Be Completed
 

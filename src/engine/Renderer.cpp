@@ -11,6 +11,8 @@
 using namespace toyraygun;
 
 Renderer::Renderer() :
+    m_raytracingMode(RaytracingMode::Hardware),
+    m_hardwareRaytracingSupported(false),
     m_frameIndex(0),
     m_sampleCount(0),
     m_framesRendered(0),
@@ -22,6 +24,19 @@ Renderer::Renderer() :
     m_at(0.0f, 0.0, 0.0f)
 {
 
+}
+
+Renderer::~Renderer()
+{
+    for (Shader* shader : m_shaders)
+    {
+        delete shader;
+    }
+}
+
+const char* Renderer::getRaytracingModeName(RaytracingMode mode)
+{
+    return (mode == RaytracingMode::Hardware) ? "Hardware" : "Software";
 }
 
 bool Renderer::init()

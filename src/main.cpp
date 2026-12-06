@@ -11,18 +11,32 @@ using namespace toyraygun;
 
 #include <bx/math.h>
 #include <imgui.h>
+#include <initializer_list>
 #include <iostream>
 #include <string>
 #include <cstdlib>
+#include <utility>
 
 #include "cornellBox.h"
 
 static const int kDefaultHeadlessFrames = 256;
 
+// What the renderer is built from. Changing either at runtime destroys the renderer and builds a
+// new one, while the scene and camera carry over.
+struct RenderSettings
+{
+    RenderBackend backend;
+    RaytracingMode raytracingMode;
+
+    bool operator==(const RenderSettings& other) const { return backend == other.backend && raytracingMode == other.raytracingMode; }
+    bool operator!=(const RenderSettings& other) const { return !(*this == other); }
+};
+
 static void printUsage(const char* exeName)
 {
-    std::cout << "Usage: " << exeName << " [--backend <name>] [--output <file.png>] [--frames <count>]" << std::endl;
+    std::cout << "Usage: " << exeName << " [--backend <name>] [--software-rt] [--output <file.png>] [--frames <count>]" << std::endl;
     std::cout << "  --backend <name>    Rendering backend to use." << std::endl;
+    std::cout << "  --software-rt       Trace rays in compute shaders even if the GPU supports hardware raytracing." << std::endl;
     std::cout << "  --output <file.png> Render without a window and save the final frame as a PNG." << std::endl;
     std::cout << "  --frames <count>    Number of frames to accumulate before exiting (default " << kDefaultHeadlessFrames << " with --output, otherwise run until closed)." << std::endl;
     std::cout << "Available backends in this build:";
@@ -41,7 +55,143 @@ static void printUsage(const char* exeName)
     std::cout << std::endl;
 }
 
-static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera)
+// Loads and compiles a shader for the engine's current backend. Returns nullptr on failure.
+static Shader* loadShader(const char* name, ShaderType type, std::initializer_list<std::pair<const char*, ShaderFunctionType>> functions)
+{
+    Shader* shader = Engine::createShader();
+    if (!shader->load(name))
+    {
+        std::cout << "Failed to load " << name << " shader." << std::endl;
+        delete shader;
+        return nullptr;
+    }
+
+    for (const auto& function : functions)
+    {
+        shader->addFunction(function.first, function.second);
+    }
+
+    if (!shader->compile(type))
+    {
+        std::cout << "Failed to compile " << name << " shader." << std::endl;
+        delete shader;
+        return nullptr;
+    }
+
+    return shader;
+}
+
+static void destroyRenderer(Renderer*& renderer)
+{
+    if (renderer != nullptr)
+    {
+        renderer->destroy();
+        delete renderer; // Also deletes its shaders.
+        renderer = nullptr;
+    }
+}
+
+// Creates a renderer for the engine's current backend: device, shaders and the GPU copy of the
+// scene. raytracingMode is a request, the renderer falls back to software if the GPU can't do
+// hardware raytracing. Returns nullptr on failure.
+static Renderer* createRenderer(RaytracingMode raytracingMode, Scene* scene, const FreeCamera& camera)
+{
+    const char* backendName = Engine::getBackendName(Engine::instance()->getBackend());
+
+    Renderer* renderer = Engine::createRenderer();
+    if (renderer == nullptr)
+    {
+        std::cout << "No renderer implemented for backend '" << backendName << "' yet." << std::endl;
+        return nullptr;
+    }
+
+    renderer->setRaytracingMode(raytracingMode);
+    if (!renderer->init())
+    {
+        std::cout << "The " << backendName << " renderer failed to initialize." << std::endl;
+        destroyRenderer(renderer);
+        return nullptr;
+    }
+
+    // The raytracing pipeline's shader is only used in hardware mode, and on Vulkan it can't even
+    // be loaded without the raytracing extensions. Software mode's compute kernels come later.
+    std::vector<Shader*> shaders;
+    if (renderer->getRaytracingMode() == RaytracingMode::Hardware)
+    {
+        shaders.push_back(loadShader("Raytracing", ShaderType::Raytrace, {
+            { "raygen",     ShaderFunctionType::RayGen },
+            { "primaryHit", ShaderFunctionType::ClosestHit },
+            { "primaryMiss", ShaderFunctionType::Miss },
+            { "shadowHit",  ShaderFunctionType::ShadowHit },
+            { "shadowMiss", ShaderFunctionType::ShadowMiss },
+        }));
+    }
+    shaders.push_back(loadShader("Accumulate", ShaderType::Compute, { { "accumulate", ShaderFunctionType::Compute } }));
+    shaders.push_back(loadShader("PostProcessing", ShaderType::Graphics, {
+        { "vert", ShaderFunctionType::Vertex },
+        { "frag", ShaderFunctionType::Fragment },
+    }));
+
+    bool shadersLoaded = true;
+    for (Shader* shader : shaders)
+    {
+        if (shader != nullptr)
+        {
+            renderer->addShader(shader);
+        }
+        shadersLoaded &= (shader != nullptr);
+    }
+
+    if (!shadersLoaded)
+    {
+        destroyRenderer(renderer);
+        return nullptr;
+    }
+
+    renderer->setCamera(camera.getPosition(), camera.getLookAt());
+    renderer->loadScene(scene);
+
+    std::cout << "Using rendering backend: " << backendName << ", " << Renderer::getRaytracingModeName(renderer->getRaytracingMode())
+              << " raytracing" << (Engine::instance()->isHeadless() ? " (headless)" : "") << std::endl;
+    return renderer;
+}
+
+// Replaces the renderer with one built from the requested settings. If that fails, the previous
+// settings are restored. Returns false if even that fails and there's no renderer left.
+static bool switchRenderer(Renderer*& renderer, RenderSettings& active, const RenderSettings& requested, Scene* scene, const FreeCamera& camera)
+{
+    Engine* engine = Engine::instance();
+    const RenderSettings previous = active;
+
+    // The old device has to be gone completely before the new one takes over the window: a window
+    // can only have one swap chain at a time.
+    destroyRenderer(renderer);
+
+    if (engine->setBackend(requested.backend))
+    {
+        renderer = createRenderer(requested.raytracingMode, scene, camera);
+    }
+
+    if (renderer == nullptr)
+    {
+        std::cout << "Switching to " << Engine::getBackendName(requested.backend) << " with " << Renderer::getRaytracingModeName(requested.raytracingMode)
+                  << " raytracing failed, going back to " << Engine::getBackendName(previous.backend) << "." << std::endl;
+        engine->setBackend(previous.backend);
+        renderer = createRenderer(previous.raytracingMode, scene, camera);
+        if (renderer == nullptr)
+        {
+            return false;
+        }
+    }
+
+    // The renderer may have fallen back to software raytracing.
+    active.backend = engine->getBackend();
+    active.raytracingMode = renderer->getRaytracingMode();
+    return true;
+}
+
+// requested: the UI writes the settings the user picks here. They're applied after the frame.
+static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera, RenderSettings& requested)
 {
     const ImGuiIO& io = ImGui::GetIO();
 
@@ -53,6 +203,44 @@ static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera)
         ImGui::Text("Resolution: %d x %d", renderer->getWidth(), renderer->getHeight());
         ImGui::Text("Samples accumulated: %d", renderer->getAccumulatedSamples());
         ImGui::Text("Frame time: %.2f ms (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
+
+        // Switching rebuilds the renderer after this frame, which takes a moment.
+        ImGui::Separator();
+        ImGui::TextUnformatted("Backend:");
+        for (int i = (int)RenderBackend::None + 1; i < (int)RenderBackend::Count; ++i)
+        {
+            RenderBackend backend = (RenderBackend)i;
+            if (!Engine::isBackendAvailable(backend))
+            {
+                continue;
+            }
+
+            ImGui::SameLine();
+            ImGui::BeginDisabled(backend != engine->getBackend() && !engine->canSwitchToBackend(backend));
+            if (ImGui::RadioButton(Engine::getBackendName(backend), requested.backend == backend))
+            {
+                requested.backend = backend;
+            }
+            ImGui::EndDisabled();
+        }
+
+        ImGui::TextUnformatted("Raytracing:");
+        for (RaytracingMode mode : { RaytracingMode::Hardware, RaytracingMode::Software })
+        {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(mode == RaytracingMode::Hardware && !renderer->isHardwareRaytracingSupported());
+            if (ImGui::RadioButton(Renderer::getRaytracingModeName(mode), requested.raytracingMode == mode))
+            {
+                requested.raytracingMode = mode;
+            }
+            ImGui::EndDisabled();
+        }
+
+        if (renderer->getRaytracingMode() == RaytracingMode::Software)
+        {
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Software raytracing isn't implemented yet.");
+        }
+        ImGui::Separator();
 
         const bx::Vec3 position = camera.getPosition();
         ImGui::Text("Camera: %.2f, %.2f, %.2f", position.x, position.y, position.z);
@@ -67,6 +255,7 @@ static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera)
 int main (int argc, char *args[])
 {
     RenderBackend backend = Engine::getDefaultBackend();
+    RaytracingMode raytracingMode = RaytracingMode::Hardware;
     std::string outputPath;
     int frameCount = 0; // 0 runs until the window is closed.
 
@@ -90,6 +279,10 @@ int main (int argc, char *args[])
                 printUsage(args[0]);
                 return -1;
             }
+        }
+        else if (arg == "--software-rt")
+        {
+            raytracingMode = RaytracingMode::Software;
         }
         else if (arg == "--output")
         {
@@ -136,84 +329,21 @@ int main (int argc, char *args[])
         return -1;
     }
 
-    std::cout << "Using rendering backend: " << Engine::getBackendName(backend) << (headless ? " (headless)" : "") << std::endl;
-
-    Shader* rtShader = Engine::createShader();
-    if (rtShader->load("Raytracing"))
-    {
-        rtShader->addFunction("raygen", ShaderFunctionType::RayGen);
-        rtShader->addFunction("primaryHit", ShaderFunctionType::ClosestHit);
-        rtShader->addFunction("primaryMiss", ShaderFunctionType::Miss);
-        rtShader->addFunction("shadowHit", ShaderFunctionType::ShadowHit);
-        rtShader->addFunction("shadowMiss", ShaderFunctionType::ShadowMiss);
-
-        if (!rtShader->compile(ShaderType::Raytrace))
-        {
-            std::cout << "Failed to compile Raytracing shader." << std::endl;
-            return -1;
-        }
-    }
-    else 
-    {
-        // Print error.
-    }
-
-    Shader* accumulateShader = Engine::createShader();
-    if (accumulateShader->load("Accumulate"))
-    {
-        accumulateShader->addFunction("accumulate", ShaderFunctionType::Compute);
-
-        if (!accumulateShader->compile(ShaderType::Compute))
-        {
-            std::cout << "Failed to compile Accumulate shader." << std::endl;
-            return -1;
-        }
-    }
-    else 
-    {
-        // Print error.
-    }
-
-    Shader* postProcessingShader = Engine::createShader();
-    if (postProcessingShader->load("PostProcessing"))
-    {
-        postProcessingShader->addFunction("vert", ShaderFunctionType::Vertex);
-        postProcessingShader->addFunction("frag", ShaderFunctionType::Fragment);
-
-        if (!postProcessingShader->compile(ShaderType::Graphics))
-        {
-            std::cout << "Failed to compile PostProcessing shader." << std::endl;
-            return -1;
-        }
-    }
-    else 
-    {
-        // Print error.
-    }
-
-    Renderer* renderer = Engine::createRenderer();
-    if (renderer == nullptr)
-    {
-        std::cout << "No renderer implemented for backend '" << Engine::getBackendName(backend) << "' yet." << std::endl;
-        return -1;
-    }
-
-    if (!renderer->init())
-    {
-        std::cout << "Renderer failed to initialize." << std::endl;
-        return -1;
-    }
-
-    renderer->addShader(rtShader);
-    renderer->addShader(accumulateShader);
-    renderer->addShader(postProcessingShader);
-
+    // The scene and camera outlive the renderer, which is rebuilt when switching backend or raytracing mode.
+    Scene* scene = createCornellBoxScene();
     FreeCamera camera;
     camera.setPose(bx::Vec3(0.0f, 1.0f, 3.38f), bx::Vec3(0.0f, 1.0f, -1.0f));
-    renderer->setCamera(camera.getPosition(), camera.getLookAt());
 
-    Scene* scene = createCornellBoxScene();
-    renderer->loadScene(scene);
+    Renderer* renderer = createRenderer(raytracingMode, scene, camera);
+    if (renderer == nullptr)
+    {
+        delete scene;
+        engine->destroy();
+        return -1;
+    }
+
+    RenderSettings activeSettings = { engine->getBackend(), renderer->getRaytracingMode() };
+    RenderSettings requestedSettings = activeSettings;
 
     Uint64 lastTime = SDL_GetPerformanceCounter();
 
@@ -243,7 +373,7 @@ int main (int argc, char *args[])
         {
             renderer->beginImGuiFrame();
             engine->beginImGuiFrame();
-            drawUI(engine, renderer, camera);
+            drawUI(engine, renderer, camera, requestedSettings);
             engine->endImGuiFrame();
         }
 
@@ -254,6 +384,21 @@ int main (int argc, char *args[])
         }
 
         renderer->renderFrame();
+
+        if (requestedSettings != activeSettings)
+        {
+            if (!switchRenderer(renderer, activeSettings, requestedSettings, scene, camera))
+            {
+                std::cout << "No working renderer left, exiting." << std::endl;
+                delete scene;
+                engine->destroy();
+                return -1;
+            }
+            requestedSettings = activeSettings;
+
+            // Don't count the rebuild as frame time, or the camera would jump.
+            lastTime = SDL_GetPerformanceCounter();
+        }
     }
 
     if (headless)
@@ -268,7 +413,8 @@ int main (int argc, char *args[])
     }
 
     // Release GPU resources before exit. Vulkan's validation layer reports anything left alive.
-    renderer->destroy();
+    destroyRenderer(renderer);
+    delete scene;
     engine->destroy();
 
     return 0;

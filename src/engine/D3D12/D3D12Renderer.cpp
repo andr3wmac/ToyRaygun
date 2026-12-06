@@ -16,6 +16,7 @@
 #include <imgui.h>
 #include <imgui_impl_dx12.h>
 #include <intsafe.h>
+#include <iostream>
 #include <SDL_syswm.h>
 
 using namespace DirectX;
@@ -66,10 +67,12 @@ bool D3D12Renderer::init()
     m_device->SetWindow(window, m_width, m_height);
     m_device->InitializeDXGIAdapter();
 
-    if (!m_device->IsRaytracingSupported())
+    // Without DXR the renderer still works, it just has to trace rays in software.
+    m_hardwareRaytracingSupported = m_device->IsRaytracingSupported();
+    if (m_raytracingMode == toyraygun::RaytracingMode::Hardware && !m_hardwareRaytracingSupported)
     {
-        OutputDebugString("ERROR: DirectX Raytracing is not supported by your OS, GPU and/or driver.");
-        return false;
+        std::cout << "DirectX Raytracing is not supported by this OS, GPU and/or driver, falling back to software raytracing." << std::endl;
+        m_raytracingMode = toyraygun::RaytracingMode::Software;
     }
 
     m_device->CreateDeviceResources();
@@ -105,13 +108,18 @@ void D3D12Renderer::loadScene(toyraygun::Scene* scene)
         sceneCB = m_sceneCB[bufferIndex];
     }
 
-    // Initialize raytracing pipeline.
+    // Everything DXR (the raytracing interfaces, pipeline, acceleration structures and shader
+    // tables) is only created in hardware mode, the device may not support it at all.
+    const bool hardwareRaytracing = (m_raytracingMode == toyraygun::RaytracingMode::Hardware);
 
-    // Create raytracing interfaces: raytracing device and commandlist.
-    CreateRaytracingInterfaces();
+    if (hardwareRaytracing)
+    {
+        // Create raytracing interfaces: raytracing device and commandlist.
+        CreateRaytracingInterfaces();
 
-    // Create a raytracing pipeline state object which defines the binding of shaders, state and resources to be used during raytracing.
-    createRaytracingPipeline();
+        // Create a raytracing pipeline state object which defines the binding of shaders, state and resources to be used during raytracing.
+        createRaytracingPipeline();
+    }
 
     // Create a heap for descriptors.
     CreateDescriptorHeap();
@@ -122,14 +130,20 @@ void D3D12Renderer::loadScene(toyraygun::Scene* scene)
     // Build geometry to be used in the sample.
     BuildGeometry(scene);
 
-    // Build raytracing acceleration structures from the generated geometry.
-    BuildAccelerationStructures();
+    if (hardwareRaytracing)
+    {
+        // Build raytracing acceleration structures from the generated geometry.
+        BuildAccelerationStructures();
+    }
 
     // Create constant buffers for the geometry and the scene.
     CreateConstantBuffers();
 
-    // Build shader tables, which define shaders and their local root arguments.
-    BuildShaderTables();
+    if (hardwareRaytracing)
+    {
+        // Build shader tables, which define shaders and their local root arguments.
+        BuildShaderTables();
+    }
 
     // Create an output 2D texture to store the raytracing result to.
     CreateWindowSizeDependentResources();
@@ -554,7 +568,12 @@ void D3D12Renderer::renderFrame()
 
     updateUniforms();
 
-    performRaytracing();
+    // Software raytracing isn't implemented yet. Nothing writes the raytracing output, so it
+    // stays at its initial zero (committed resources start zeroed) and the image is black.
+    if (m_raytracingMode == toyraygun::RaytracingMode::Hardware)
+    {
+        performRaytracing();
+    }
     performAccumulate();
     performPostProcessing();
 
@@ -648,6 +667,11 @@ bool D3D12Renderer::readCapture(std::vector<uint8_t>& rgbaOut)
 
 void D3D12Renderer::destroy()
 {
+    if (!m_device)
+    {
+        return;
+    }
+
     // Let GPU finish before releasing D3D resources.
     m_device->WaitForGpu();
 
@@ -655,6 +679,11 @@ void D3D12Renderer::destroy()
 
     ReleaseWindowSizeDependentResources();
     ReleaseDeviceDependentResources();
+
+    // Releases the swap chain, queue and device. Resources not covered above (random texture,
+    // post processing pipeline, ...) still hold device references until the renderer is deleted,
+    // which is when the device is actually freed.
+    m_device.reset();
 }
 
 // Handle OnSizeChanged message event.

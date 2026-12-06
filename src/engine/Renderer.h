@@ -18,9 +18,23 @@
 
 namespace toyraygun
 {
+    // How rays are traced. Hardware uses the API's raytracing pipeline and driver built acceleration
+    // structures (DXR, VK_KHR_ray_tracing_pipeline, Metal's intersector). Software traces rays in
+    // ordinary compute shaders against a BVH we build ourselves, for GPUs without raytracing support.
+    enum class RaytracingMode
+    {
+        Hardware,
+        Software,
+    };
+
     class Renderer
     {
         protected:
+            // Requested with setRaytracingMode() before init(). init() falls back to Software if the
+            // GPU can't do hardware raytracing.
+            RaytracingMode m_raytracingMode;
+            bool m_hardwareRaytracingSupported;
+
             int m_frameIndex;
             int m_framesRendered;
 
@@ -57,6 +71,9 @@ namespace toyraygun
         public:
             Renderer();
 
+            // Deletes the shaders added with addShader(). Call destroy() first.
+            virtual ~Renderer();
+
             virtual bool init();
             virtual void destroy();
             virtual void loadScene(Scene* scene);
@@ -84,6 +101,14 @@ namespace toyraygun
             void setCameraLookAt(bx::Vec3 position);
             void updateCamera();
 
+            // Raytracing mode. Set the requested mode before init(), afterwards get returns the mode
+            // actually in use. Switching modes at runtime means destroying and recreating the renderer.
+            void setRaytracingMode(RaytracingMode mode) { m_raytracingMode = mode; }
+            RaytracingMode getRaytracingMode() const { return m_raytracingMode; }
+            bool isHardwareRaytracingSupported() const { return m_hardwareRaytracingSupported; }
+            static const char* getRaytracingModeName(RaytracingMode mode);
+
+            // The renderer takes ownership of the shader.
             virtual void addShader(Shader* shader);
             virtual Shader* getShader(std::string path);
 

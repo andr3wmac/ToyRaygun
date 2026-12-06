@@ -626,6 +626,10 @@ using namespace toyraygun;
 bool MetalRenderer::init()
 {
     Renderer::init();
+
+    // Metal traces rays with MPSRayIntersector, there's no separate software path here.
+    m_hardwareRaytracingSupported = true;
+    m_raytracingMode = RaytracingMode::Hardware;
     
     Engine* engine = Engine::instance();
     

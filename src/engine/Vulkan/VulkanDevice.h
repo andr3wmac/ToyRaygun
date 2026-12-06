@@ -54,10 +54,17 @@ namespace toyraygun
 
             VulkanDevice();
 
-            // window may be null to render headless.
-            bool init(SDL_Window* window, uint32_t width, uint32_t height, bool enableValidation);
+            // window may be null to render headless. With enableRaytracing the raytracing extensions are enabled if the  GPU supports 
+            // them (see isRaytracingEnabled()). Without it they're never enabled, so the software raytracing path is tested exactly 
+            // as it runs on GPUs without them.
+            bool init(SDL_Window* window, uint32_t width, uint32_t height, bool enableValidation, bool enableRaytracing);
             void destroy();
             bool isHeadless() const { return m_window == nullptr; }
+
+            // Whether the selected GPU supports hardware raytracing, and whether it's enabled on the
+            // device. Only when enabled can the raytracing extensions' functions, stages and types be used.
+            bool isRaytracingSupported() const { return m_raytracingSupported; }
+            bool isRaytracingEnabled() const { return m_raytracingEnabled; }
 
             // Frame loop.
             // beginFrame() waits until this frame slot's previous submission has finished, acquires a
@@ -109,6 +116,7 @@ namespace toyraygun
             bool createSurface();
             bool selectPhysicalDevice();
             bool checkPhysicalDevice(VkPhysicalDevice physicalDevice, uint32_t& queueFamilyOut, std::string& reasonOut);
+            bool checkRaytracingSupport(VkPhysicalDevice physicalDevice);
             bool createDevice();
             bool createAllocator();
             bool createFrameResources();
@@ -137,6 +145,9 @@ namespace toyraygun
             VkQueue m_queue;
             VmaAllocator m_allocator;
             std::vector<const char*> m_deviceExtensions;
+            bool m_raytracingRequested;
+            bool m_raytracingSupported;
+            bool m_raytracingEnabled;
 
             VkPhysicalDeviceRayTracingPipelinePropertiesKHR m_rayTracingProperties;
             VkPhysicalDeviceAccelerationStructurePropertiesKHR m_accelerationStructureProperties;

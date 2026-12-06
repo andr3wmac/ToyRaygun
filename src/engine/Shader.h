@@ -57,6 +57,8 @@ namespace toyraygun
         public:
             static std::vector<std::string> s_skipShaderIncludes;
 
+            virtual ~Shader() {}
+
             std::string m_path;
             std::string m_sourcePath;
             std::stringstream m_sourceText;

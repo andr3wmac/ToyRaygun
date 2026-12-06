@@ -20,7 +20,7 @@ using namespace toyraygun;
 
 static const char* kValidationLayerName = "VK_LAYER_KHRONOS_validation";
 
-// Device extensions required for hardware raytracing.
+// Device extensions needed for hardware raytracing. Optional: without them we trace rays in software.
 static const char* kRaytracingDeviceExtensions[] =
 {
     VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
@@ -51,6 +51,9 @@ VulkanDevice::VulkanDevice() :
     m_queueFamily(0),
     m_queue(VK_NULL_HANDLE),
     m_allocator(nullptr),
+    m_raytracingRequested(false),
+    m_raytracingSupported(false),
+    m_raytracingEnabled(false),
     m_rayTracingProperties{},
     m_accelerationStructureProperties{},
     m_commandPool(VK_NULL_HANDLE),
@@ -74,13 +77,16 @@ VulkanDevice::VulkanDevice() :
 
 }
 
-bool VulkanDevice::init(SDL_Window* window, uint32_t width, uint32_t height, bool enableValidation)
+bool VulkanDevice::init(SDL_Window* window, uint32_t width, uint32_t height, bool enableValidation, bool enableRaytracing)
 {
     m_window = window;
     m_width = width;
     m_height = height;
+    m_raytracingRequested = enableRaytracing;
 
-    m_deviceExtensions.assign(std::begin(kRaytracingDeviceExtensions), std::end(kRaytracingDeviceExtensions));
+    // The extensions every device needs. The raytracing ones are added in selectPhysicalDevice()
+    // if they're requested and supported.
+    m_deviceExtensions.clear();
     if (!isHeadless())
     {
         m_deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
@@ -374,17 +380,9 @@ bool VulkanDevice::checkPhysicalDevice(VkPhysicalDevice physicalDevice, uint32_t
         }
     }
 
-    // Features. Only queried once we know the extensions providing them are supported.
-    VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingFeatures = {};
-    rayTracingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-
-    VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures = {};
-    accelerationStructureFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-    accelerationStructureFeatures.pNext = &rayTracingFeatures;
-
+    // Core features, the raytracing ones are checked separately in checkRaytracingSupport().
     VkPhysicalDeviceVulkan13Features features13 = {};
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    features13.pNext = &accelerationStructureFeatures;
 
     VkPhysicalDeviceVulkan12Features features12 = {};
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -402,8 +400,6 @@ bool VulkanDevice::checkPhysicalDevice(VkPhysicalDevice physicalDevice, uint32_t
         { features12.scalarBlockLayout,                         "scalarBlockLayout" },
         { features13.synchronization2,                          "synchronization2" },
         { features13.dynamicRendering,                          "dynamicRendering" },
-        { accelerationStructureFeatures.accelerationStructure,  "accelerationStructure" },
-        { rayTracingFeatures.rayTracingPipeline,                "rayTracingPipeline" },
     };
 
     for (const auto& feature : requiredFeatures)
@@ -448,6 +444,39 @@ bool VulkanDevice::checkPhysicalDevice(VkPhysicalDevice physicalDevice, uint32_t
     return false;
 }
 
+// Whether the device supports the extensions and features hardware raytracing needs.
+bool VulkanDevice::checkRaytracingSupport(VkPhysicalDevice physicalDevice)
+{
+    uint32_t extensionCount = 0;
+    vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, nullptr);
+    std::vector<VkExtensionProperties> extensions(extensionCount);
+    vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, extensions.data());
+
+    for (const char* required : kRaytracingDeviceExtensions)
+    {
+        if (!hasExtension(extensions, required))
+        {
+            return false;
+        }
+    }
+
+    // Features. Only queried once we know the extensions providing them are supported.
+    VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingFeatures = {};
+    rayTracingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures = {};
+    accelerationStructureFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    accelerationStructureFeatures.pNext = &rayTracingFeatures;
+
+    VkPhysicalDeviceFeatures2 features = {};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &accelerationStructureFeatures;
+
+    vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
+
+    return accelerationStructureFeatures.accelerationStructure && rayTracingFeatures.rayTracingPipeline;
+}
+
 bool VulkanDevice::selectPhysicalDevice()
 {
     uint32_t deviceCount = 0;
@@ -455,10 +484,12 @@ bool VulkanDevice::selectPhysicalDevice()
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(m_instance, &deviceCount, devices.data());
 
-    // Take the first suitable discrete GPU, otherwise the first suitable device of any type.
+    // Take the first suitable device with the best score: discrete GPUs over others and, when
+    // raytracing is requested, GPUs that support it over that.
     VkPhysicalDevice selected = VK_NULL_HANDLE;
     uint32_t selectedQueueFamily = 0;
-    bool selectedIsDiscrete = false;
+    bool selectedRaytracing = false;
+    int selectedScore = -1;
 
     for (VkPhysicalDevice device : devices)
     {
@@ -473,32 +504,43 @@ bool VulkanDevice::selectPhysicalDevice()
             continue;
         }
 
-        bool isDiscrete = (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
-        if (selected == VK_NULL_HANDLE || (isDiscrete && !selectedIsDiscrete))
+        const bool isDiscrete = (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
+        const bool supportsRaytracing = checkRaytracingSupport(device);
+        const int score = ((m_raytracingRequested && supportsRaytracing) ? 2 : 0) + (isDiscrete ? 1 : 0);
+        if (score > selectedScore)
         {
             selected = device;
             selectedQueueFamily = queueFamily;
-            selectedIsDiscrete = isDiscrete;
+            selectedRaytracing = supportsRaytracing;
+            selectedScore = score;
         }
     }
 
     if (selected == VK_NULL_HANDLE)
     {
-        std::cerr << "ERROR: No Vulkan device supports hardware raytracing (VK_KHR_ray_tracing_pipeline) with the required features." << std::endl;
+        std::cerr << "ERROR: No Vulkan device supports the required Vulkan 1.3 features." << std::endl;
         return false;
     }
 
     m_physicalDevice = selected;
     m_queueFamily = selectedQueueFamily;
-
-    // Raytracing properties needed later for shader binding tables and acceleration structure builds.
-    m_rayTracingProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
-    m_accelerationStructureProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
-    m_accelerationStructureProperties.pNext = &m_rayTracingProperties;
+    m_raytracingSupported = selectedRaytracing;
+    m_raytracingEnabled = m_raytracingRequested && m_raytracingSupported;
 
     VkPhysicalDeviceProperties2 properties = {};
     properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-    properties.pNext = &m_accelerationStructureProperties;
+
+    if (m_raytracingEnabled)
+    {
+        m_deviceExtensions.insert(m_deviceExtensions.end(), std::begin(kRaytracingDeviceExtensions), std::end(kRaytracingDeviceExtensions));
+
+        // Raytracing properties needed later for shader binding tables and acceleration structure builds.
+        m_rayTracingProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
+        m_accelerationStructureProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+        m_accelerationStructureProperties.pNext = &m_rayTracingProperties;
+        properties.pNext = &m_accelerationStructureProperties;
+    }
+
     vkGetPhysicalDeviceProperties2(m_physicalDevice, &properties);
 
     // Don't keep pointers into this function's stack.
@@ -507,7 +549,9 @@ bool VulkanDevice::selectPhysicalDevice()
     std::cout << "Vulkan device: " << properties.properties.deviceName << " (Vulkan "
               << VK_API_VERSION_MAJOR(properties.properties.apiVersion) << "."
               << VK_API_VERSION_MINOR(properties.properties.apiVersion) << "."
-              << VK_API_VERSION_PATCH(properties.properties.apiVersion) << ")" << std::endl;
+              << VK_API_VERSION_PATCH(properties.properties.apiVersion) << ")"
+              << ", hardware raytracing " << (m_raytracingEnabled ? "enabled" : (m_raytracingSupported ? "supported but not enabled" : "not supported"))
+              << std::endl;
 
     return true;
 }
@@ -525,7 +569,8 @@ bool VulkanDevice::createDevice()
     queueInfo.queueCount = 1;
     queueInfo.pQueuePriorities = &queuePriority;
 
-    // Enable only the features we use, all of which were checked in checkPhysicalDevice().
+    // Enable only the features we use, all of which were checked in checkPhysicalDevice() and
+    // checkRaytracingSupport(). The raytracing ones only if raytracing is enabled.
     VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingFeatures = {};
     rayTracingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
     rayTracingFeatures.rayTracingPipeline = VK_TRUE;
@@ -537,7 +582,7 @@ bool VulkanDevice::createDevice()
 
     VkPhysicalDeviceVulkan13Features features13 = {};
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    features13.pNext = &accelerationStructureFeatures;
+    features13.pNext = m_raytracingEnabled ? &accelerationStructureFeatures : nullptr;
     features13.synchronization2 = VK_TRUE;  // vkCmdPipelineBarrier2 and friends.
     features13.dynamicRendering = VK_TRUE;  // Render without VkRenderPass/VkFramebuffer objects.
 

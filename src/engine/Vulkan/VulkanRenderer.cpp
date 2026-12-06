@@ -53,11 +53,20 @@ bool VulkanRenderer::init()
     const bool enableValidation = false;
 #endif
 
-    // The window is null when headless.
+    // The window is null when headless. The raytracing extensions are only enabled in hardware mode, 
+    // so software mode runs exactly as it would on a GPU without them.
     SDL_Window* window = Engine::instance()->getWindow();
-    if (!m_device.init(window, (uint32_t)m_width, (uint32_t)m_height, enableValidation))
+    const bool requestHardwareRaytracing = (m_raytracingMode == RaytracingMode::Hardware);
+    if (!m_device.init(window, (uint32_t)m_width, (uint32_t)m_height, enableValidation, requestHardwareRaytracing))
     {
         return false;
+    }
+
+    m_hardwareRaytracingSupported = m_device.isRaytracingSupported();
+    if (requestHardwareRaytracing && !m_device.isRaytracingEnabled())
+    {
+        std::cout << "The Vulkan device doesn't support hardware raytracing, falling back to software raytracing." << std::endl;
+        m_raytracingMode = RaytracingMode::Software;
     }
 
     if (Engine::instance()->isImGuiEnabled() && !initImGui())
@@ -73,10 +82,17 @@ bool VulkanRenderer::init()
 
 void VulkanRenderer::destroy()
 {
+    VkDevice device = m_device.getDevice();
+    if (device == VK_NULL_HANDLE)
+    {
+        // init() failed before the device was created, but may have created the instance.
+        m_device.destroy();
+        return;
+    }
+
     m_device.waitIdle();
 
     shutdownImGui();
-    VkDevice device = m_device.getDevice();
 
     vkDestroyPipeline(device, m_raytracingPipeline, nullptr);
     vkDestroyPipeline(device, m_accumulatePipeline, nullptr);
@@ -133,17 +149,25 @@ void VulkanRenderer::loadScene(Scene* scene)
 
     // Same order as D3D12, in particular the random texture's rand() calls, so both backends
     // get the same random seeds.
-    if (!createRandomTexture() || !buildGeometry(scene) || !buildAccelerationStructures())
+    if (!createRandomTexture() || !buildGeometry(scene))
     {
         std::cerr << "Failed to load the scene." << std::endl;
         std::abort();
     }
 
-    if (!createRaytracingPipeline() || !createShaderBindingTable())
+    if (m_raytracingMode == RaytracingMode::Hardware)
     {
-        std::cerr << "Failed to create the Vulkan raytracing pipeline." << std::endl;
-        std::abort();
+        if (!buildAccelerationStructures() || !createRaytracingPipeline() || !createShaderBindingTable())
+        {
+            std::cerr << "Failed to create the Vulkan raytracing pipeline." << std::endl;
+            std::abort();
+        }
     }
+}
+
+VkPipelineStageFlags2 VulkanRenderer::getRaytracingStage() const
+{
+    return (m_raytracingMode == RaytracingMode::Hardware) ? VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -226,13 +250,21 @@ bool VulkanRenderer::createShaderModules()
 {
     // Compute and raytracing shaders are compiled into a single blob (ShaderFunctionType::None),
     // graphics shaders into one per stage.
-    m_raytracingModule = createShaderModule("Raytracing", ShaderFunctionType::None);
+    // The raytracing shader is only compiled and added in hardware mode.
+    if (m_raytracingMode == RaytracingMode::Hardware)
+    {
+        m_raytracingModule = createShaderModule("Raytracing", ShaderFunctionType::None);
+        if (m_raytracingModule == VK_NULL_HANDLE)
+        {
+            return false;
+        }
+    }
+
     m_accumulateModule = createShaderModule("Accumulate", ShaderFunctionType::None);
     m_postProcessingVertexModule = createShaderModule("PostProcessing", ShaderFunctionType::Vertex);
     m_postProcessingFragmentModule = createShaderModule("PostProcessing", ShaderFunctionType::Fragment);
 
-    return m_raytracingModule != VK_NULL_HANDLE
-        && m_accumulateModule != VK_NULL_HANDLE
+    return m_accumulateModule != VK_NULL_HANDLE
         && m_postProcessingVertexModule != VK_NULL_HANDLE
         && m_postProcessingFragmentModule != VK_NULL_HANDLE;
 }
@@ -319,8 +351,9 @@ bool VulkanRenderer::createDescriptors()
     const VkShaderStageFlags raytracingStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR;
     std::vector<VkDescriptorPoolSize> poolSizes;
 
+    const bool hardwareRaytracing = (m_raytracingMode == RaytracingMode::Hardware);
     bool layoutsCreated =
-        createPassLayout(m_raytracingLayout, {
+        (!hardwareRaytracing || createPassLayout(m_raytracingLayout, {
             { 0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, raytracingStages, nullptr }, // Scene
             { 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              1, raytracingStages, nullptr }, // RenderTarget
             { 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              1, raytracingStages, nullptr }, // RandomTexture
@@ -328,7 +361,7 @@ bool VulkanRenderer::createDescriptors()
             { 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             1, raytracingStages, nullptr }, // Vertices
             { 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             1, raytracingStages, nullptr }, // MaterialIDs
             { 6, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             1, raytracingStages, nullptr }, // uniforms
-        }, poolSizes, "Raytracing")
+        }, poolSizes, "Raytracing"))
         && createPassLayout(m_accumulateLayout, {
             { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // InputTexture
             { 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // AccumulateTexture
@@ -355,6 +388,11 @@ bool VulkanRenderer::createDescriptors()
 
     for (PassLayout* layout : { &m_raytracingLayout, &m_accumulateLayout, &m_postProcessingLayout })
     {
+        if (layout->setLayout == VK_NULL_HANDLE)
+        {
+            continue;
+        }
+
         VkDescriptorSetLayout setLayouts[VulkanDevice::kMaxFramesInFlight];
         for (VkDescriptorSetLayout& setLayout : setLayouts)
         {
@@ -381,6 +419,11 @@ bool VulkanRenderer::createDescriptors()
 // Points each frame's descriptor set at that frame's uniform buffer.
 void VulkanRenderer::writeUniformBufferDescriptors(PassLayout& layout, uint32_t binding)
 {
+    if (layout.setLayout == VK_NULL_HANDLE)
+    {
+        return; // The pass doesn't exist in this raytracing mode.
+    }
+
     for (uint32_t i = 0; i < VulkanDevice::kMaxFramesInFlight; ++i)
     {
         VkDescriptorBufferInfo bufferInfo = {};
@@ -403,6 +446,11 @@ void VulkanRenderer::writeUniformBufferDescriptors(PassLayout& layout, uint32_t 
 // be in whenever a shader accesses it through this descriptor.
 void VulkanRenderer::writeImageDescriptors(PassLayout& layout, uint32_t binding, VkDescriptorType type, VkImageView view, VkImageLayout imageLayout)
 {
+    if (layout.setLayout == VK_NULL_HANDLE)
+    {
+        return; // The pass doesn't exist in this raytracing mode.
+    }
+
     for (uint32_t i = 0; i < VulkanDevice::kMaxFramesInFlight; ++i)
     {
         VkDescriptorImageInfo imageInfo = {};
@@ -424,6 +472,11 @@ void VulkanRenderer::writeImageDescriptors(PassLayout& layout, uint32_t binding,
 // StructuredBuffer or ByteAddressBuffer (both are storage buffers in SPIR-V).
 void VulkanRenderer::writeStorageBufferDescriptors(PassLayout& layout, uint32_t binding, VulkanDevice::Buffer& buffer)
 {
+    if (layout.setLayout == VK_NULL_HANDLE)
+    {
+        return; // The pass doesn't exist in this raytracing mode.
+    }
+
     for (uint32_t i = 0; i < VulkanDevice::kMaxFramesInFlight; ++i)
     {
         VkDescriptorBufferInfo bufferInfo = {};
@@ -446,6 +499,11 @@ void VulkanRenderer::writeStorageBufferDescriptors(PassLayout& layout, uint32_t 
 // extension struct instead.
 void VulkanRenderer::writeAccelerationStructureDescriptors(PassLayout& layout, uint32_t binding, VkAccelerationStructureKHR accelerationStructure)
 {
+    if (layout.setLayout == VK_NULL_HANDLE)
+    {
+        return; // The pass doesn't exist in this raytracing mode.
+    }
+
     for (uint32_t i = 0; i < VulkanDevice::kMaxFramesInFlight; ++i)
     {
         VkWriteDescriptorSetAccelerationStructureKHR asInfo = {};
@@ -475,9 +533,9 @@ bool VulkanRenderer::createOutputTextures()
     const uint32_t width = (uint32_t)m_width;
     const uint32_t height = (uint32_t)m_height;
 
-    // STORAGE: written by raytracing, read by accumulate.
+    // STORAGE: written by raytracing, read by accumulate. TRANSFER_DST: cleared below.
     if (!m_device.createImage(m_raytracingOutput, width, height, format,
-        VK_IMAGE_USAGE_STORAGE_BIT, "Raytracing output"))
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, "Raytracing output"))
     {
         return false;
     }
@@ -489,19 +547,17 @@ bool VulkanRenderer::createOutputTextures()
         return false;
     }
 
-    // The accumulate pass averages each frame with the existing contents, starting from frame 1
-    // (see Renderer::renderFrame), so the image has to start at zero. D3D12 guarantees committed
-    // resources start zeroed. Vulkan memory starts with whatever was there before, which could
-    // even be NaNs that would never average out.
+    // Start both images at zero, as D3D12 guarantees for committed resources. Vulkan memory starts
+    // with whatever was there before, which could even be NaNs. Post processing samples the
+    // accumulate output before the first frame overwrites it if that frame is skipped.
     VkCommandBuffer cmd = m_device.beginImmediate();
 
-    // The raytracing output lives in GENERAL for good. Its contents don't matter (the raytracing
-    // pass writes every pixel each frame), so it just moves out of UNDEFINED once. The real
-    // ordering against the first raytracing pass comes from that pass's own barrier.
+    // The raytracing output is cleared too, like D3D12's. The raytracing pass overwrites every
+    // pixel each frame, but in software mode nothing writes it yet and accumulate still reads it.
     imageBarrier(cmd, m_raytracingOutput.image,
-        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         VK_PIPELINE_STAGE_2_NONE, 0,
-        VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
 
     imageBarrier(cmd, m_accumulateOutput.image,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -510,7 +566,15 @@ bool VulkanRenderer::createOutputTextures()
 
     VkClearColorValue zero = { { 0.0f, 0.0f, 0.0f, 0.0f } };
     VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    vkCmdClearColorImage(cmd, m_raytracingOutput.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
     vkCmdClearColorImage(cmd, m_accumulateOutput.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+
+    // The raytracing output lives in GENERAL for good. Writes by the raytracing pass are ordered after the clear here,
+    // reads by accumulate are covered by this as well as by endImmediate() waiting for the GPU.
+    imageBarrier(cmd, m_raytracingOutput.image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+        VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        getRaytracingStage() | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
     // Between frames the accumulate output sits in SHADER_READ_ONLY_OPTIMAL, see performAccumulate().
     imageBarrier(cmd, m_accumulateOutput.image,
@@ -546,7 +610,7 @@ bool VulkanRenderer::createRandomTexture()
     bool result = m_device.createImage(m_randomTexture, (uint32_t)m_width, (uint32_t)m_height, VK_FORMAT_R32_UINT,
             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, "Random texture")
         && m_device.uploadImage(m_randomTexture, randomTexture.getBufferPointer(), randomTexture.getBufferSize(),
-            VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            VK_IMAGE_LAYOUT_GENERAL, getRaytracingStage(), VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
     randomTexture.destroy();
     if (!result)
@@ -594,11 +658,14 @@ bool VulkanRenderer::buildGeometry(Scene* scene)
     // addresses rather than descriptors (BUILD_INPUT_READ_ONLY + SHADER_DEVICE_ADDRESS), and by the
     // hit shaders (STORAGE_BUFFER). The build reads its inputs as SHADER_READ in the
     // ACCELERATION_STRUCTURE_BUILD stage, so the upload is made visible there as well.
-    const VkBufferUsageFlags buildInputUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-        | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-    const VkPipelineStageFlags2 buildAndShaderStages = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
-        | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
+    // Software mode has no acceleration structure build to feed (and can't use its flags).
+    const bool hardwareRaytracing = (m_raytracingMode == RaytracingMode::Hardware);
+    const VkBufferUsageFlags buildInputUsage = hardwareRaytracing
+        ? (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR)
+        : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    const VkPipelineStageFlags2 buildAndShaderStages = hardwareRaytracing
+        ? (VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR)
+        : getRaytracingStage();
 
     if (!m_device.createBufferFromData(m_indexBuffer, indices.data(), indices.size() * sizeof(uint32_t), buildInputUsage,
             "Index buffer", buildAndShaderStages, VK_ACCESS_2_SHADER_READ_BIT)
@@ -606,7 +673,7 @@ bool VulkanRenderer::buildGeometry(Scene* scene)
             "Vertex buffer", buildAndShaderStages, VK_ACCESS_2_SHADER_READ_BIT)
         || !m_device.createBufferFromData(m_materialIDBuffer, materialIDs.data(), materialIDs.size() * sizeof(uint32_t),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "Material ID buffer",
-            VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_READ_BIT))
+            getRaytracingStage(), VK_ACCESS_2_SHADER_STORAGE_READ_BIT))
     {
         return false;
     }
@@ -1023,7 +1090,12 @@ void VulkanRenderer::renderFrame()
 
     updateUniforms();
 
-    performRaytracing(cmd);
+    // Software raytracing isn't implemented yet. Nothing writes the raytracing output, 
+    // so it stays at its initial zero and the image is black.
+    if (m_raytracingMode == RaytracingMode::Hardware)
+    {
+        performRaytracing(cmd);
+    }
     performAccumulate(cmd);
 
     VulkanDevice::Image& target = m_device.getRenderTarget();
@@ -1079,7 +1151,7 @@ void VulkanRenderer::performAccumulate(VkCommandBuffer cmd)
     // so this is only a memory dependency, making the raytracing writes visible to compute reads.
     imageBarrier(cmd, m_raytracingOutput.image,
         VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+        getRaytracingStage(), VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
     // The accumulate output was last sampled by the previous frame's post processing, possibly
