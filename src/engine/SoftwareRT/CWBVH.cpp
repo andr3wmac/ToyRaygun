@@ -17,10 +17,8 @@
 #error "TraverseCWBVH.hlsl expects the uncompressed CWBVH triangle format."
 #endif
 
-// Scalar builds only. TinyBVH's SSE/AVX/NEON paths need the compiler to target AVX2 (which would
-// make the executable require a CPU from 2013 or later) and mostly speed up CPU traversal, which
-// isn't used here. Without them the Cornell box's BVH (36 triangles) builds in about 0.05 ms.
-#define TINYBVH_NO_SIMD
+// premake5.lua compiles this file for AVX2 and FMA, which TinyBVH needs for its SIMD builders
+// (Build() uses them automatically) and its AVX2 CWBVH conversion.
 #define TINYBVH_IMPLEMENTATION
 #include <tiny_bvh.h>
 
