@@ -7,6 +7,7 @@
 #define VULKAN_RENDERER_HEADER_GUARD
 
 #include "engine/Renderer.h"
+#include "engine/SoftwareRT/Wavefront.h"
 #include "engine/Uniforms.h"
 #include "engine/Vulkan/VulkanDevice.h"
 
@@ -51,9 +52,10 @@ namespace toyraygun
 
             // Shader modules, created from the SPIR-V that VulkanShader compiled. The raytracing
             // module holds all five raytracing entry points (raygen, hit and miss shaders). Only one
-            // of the raytracing and software raytracing modules exists, depending on the mode.
+            // of the raytracing module and the software raytracing (wavefront) modules exists,
+            // depending on the mode.
             VkShaderModule m_raytracingModule;
-            VkShaderModule m_softwareRaytracingModule;
+            VkShaderModule m_wavefrontModules[(int)WavefrontKernel::Count];
             VkShaderModule m_accumulateModule;
             VkShaderModule m_postProcessingVertexModule;
             VkShaderModule m_postProcessingFragmentModule;
@@ -138,14 +140,22 @@ namespace toyraygun
             bool createShaderBindingTable();
             void performRaytracing(VkCommandBuffer cmd);
 
-            // Software raytracing: a compute pass tracing rays against a CWBVH built on the CPU (see
-            // CWBVH.h), the counterpart of the raytracing pipeline when it isn't available. The BVH's
-            // nodes and triangles are uploaded as they are into two GPU local buffers.
+            // Software raytracing: compute passes tracing rays against a CWBVH built on the CPU (see
+            // CWBVH.h), the counterpart of the raytracing pipeline when it isn't available. It's a
+            // wavefront path tracer (see Wavefront.h): a compute pipeline per kernel, all with the
+            // software raytracing layout. The BVH's nodes and triangles are uploaded as they are into
+            // two GPU local buffers. The per path buffers hold one element per pixel, so they're
+            // recreated with the output textures.
             VulkanDevice::Buffer m_cwbvhNodes;
             VulkanDevice::Buffer m_cwbvhTriangles;
-            VkPipeline m_softwareRaytracingPipeline;
+            VulkanDevice::Buffer m_wavefrontPaths;
+            VulkanDevice::Buffer m_wavefrontHits;
+            VulkanDevice::Buffer m_wavefrontShadowRays;
+            VkPipeline m_wavefrontPipelines[(int)WavefrontKernel::Count];
             bool buildSoftwareBVH(Scene* scene);
-            bool createSoftwareRaytracingPipeline();
+            bool createWavefrontBuffers();
+            void destroyWavefrontBuffers();
+            bool createWavefrontPipelines();
             void performSoftwareRaytracing(VkCommandBuffer cmd);
 
             // Accumulate: a compute pass that averages the raytracing output into the accumulate output.

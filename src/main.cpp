@@ -7,6 +7,7 @@
 #include "engine/FreeCamera.h"
 #include "engine/Renderer.h"
 #include "engine/Shader.h"
+#include "engine/SoftwareRT/Wavefront.h"
 using namespace toyraygun;
 
 #include <bx/math.h>
@@ -128,7 +129,11 @@ static Renderer* createRenderer(RaytracingMode raytracingMode, Scene* scene, con
     }
     else
     {
-        shaders.push_back(loadShader("SoftwareRaytracing", ShaderType::Compute, { { "debugTrace", ShaderFunctionType::Compute } }));
+        for (int i = 0; i < (int)WavefrontKernel::Count; ++i)
+        {
+            const WavefrontKernelInfo& kernel = getWavefrontKernelInfo((WavefrontKernel)i);
+            shaders.push_back(loadShader(kernel.shaderName, ShaderType::Compute, { { kernel.entryPoint, ShaderFunctionType::Compute } }));
+        }
     }
     shaders.push_back(loadShader("Accumulate", ShaderType::Compute, { { "accumulate", ShaderFunctionType::Compute } }));
     shaders.push_back(loadShader("PostProcessing", ShaderType::Graphics, {
@@ -240,10 +245,6 @@ static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera,
             ImGui::EndDisabled();
         }
 
-        if (renderer->getRaytracingMode() == RaytracingMode::Software)
-        {
-            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Software raytracing: debug view, no lighting yet.");
-        }
         ImGui::Separator();
 
         const bx::Vec3 position = camera.getPosition();

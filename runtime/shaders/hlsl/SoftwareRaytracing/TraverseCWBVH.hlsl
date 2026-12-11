@@ -7,6 +7,9 @@
  * Copyright (c) 2024-2026, Jacco Bikker / Breda University of Applied Sciences. MIT License,
  * see lib/tinybvh/LICENSE. The kernel is based on CUDA code by AlanWBFT, https://github.com/AlanIWBFT
 
+ * Changes from the original: a minimum hit distance (tmin) and optional back face culling, so rays
+ * behave like DXR / Vulkan raytracing rays (RayDesc.TMin, RAY_FLAG_CULL_BACK_FACING_TRIANGLES).
+
  * The including shader declares the two buffers, uploaded exactly as TinyBVH built them:
  *   StructuredBuffer<float4> CWBVHNodes;      5 float4s per node, the root first.
  *   StructuredBuffer<float4> CWBVHTriangles;  3 float4s per triangle (TinyBVH's default format,
@@ -39,7 +42,7 @@ float4 cwbvhUnpackBounds(uint w)
 // Slab test of 4 of a node's 8 children. Returns the bits to set in the hit mask for those hit.
 uint cwbvhChildHits(uint meta4, uint octinv4,
                     float4 lox4, float4 hix4, float4 loy4, float4 hiy4, float4 loz4, float4 hiz4,
-                    float3 idir, float3 orig, float tmax)
+                    float3 idir, float3 orig, float tmin, float tmax)
 {
     const uint isInner4 = (meta4 & (meta4 << 1)) & 0x10101010u;
     // Expand the 0x10 marker in each byte to 0xFF: (x << 4) - (x >> 4) is 0x100 - 0x01 per marked
@@ -48,7 +51,7 @@ uint cwbvhChildHits(uint meta4, uint octinv4,
     const uint bitIndex4 = (meta4 ^ (octinv4 & innerMask4)) & 0x1F1F1F1Fu;
     const uint childBits4 = (meta4 >> 5) & 0x07070707u;
 
-    const float4 tmin4 = max(max(max(mad(lox4, idir.x, orig.x), mad(loy4, idir.y, orig.y)), mad(loz4, idir.z, orig.z)), 0.0f);
+    const float4 tmin4 = max(max(max(mad(lox4, idir.x, orig.x), mad(loy4, idir.y, orig.y)), mad(loz4, idir.z, orig.z)), tmin);
     const float4 tmax4 = min(min(min(mad(hix4, idir.x, orig.x), mad(hiy4, idir.y, orig.y)), mad(hiz4, idir.z, orig.z)), tmax);
 
     uint hitmask = 0;
@@ -63,10 +66,12 @@ uint cwbvhChildHits(uint meta4, uint octinv4,
     return hitmask;
 }
 
-// Finds the nearest triangle hit by the ray within (0, tmax), or with anyHit stops at the first
-// triangle found (for shadow rays). Pass anyHit as a literal so each use compiles to its own loop.
-// Triangles are hit from both sides.
-CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmax, bool anyHit)
+// Finds the nearest triangle hit by the ray within (tmin, tmax), or with anyHit stops at the first
+// triangle found. With cullBackFaces, triangles are only hit from the front: the side their
+// vertices appear counterclockwise from (the side their (v1 - v0) x (v2 - v0) normal faces), which
+// is what DXR and Vulkan raytracing cull for this scene. Pass anyHit and cullBackFaces as literals
+// so each use compiles to its own loop.
+CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmin, float tmax, bool anyHit, bool cullBackFaces)
 {
     const float3 rD = 1.0f / direction;
 
@@ -129,12 +134,12 @@ CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmax, bool anyHit)
                 cwbvhUnpackBounds(asuint(rD.x < 0 ? n3.z : n2.x)), cwbvhUnpackBounds(asuint(rD.x < 0 ? n2.x : n3.z)),
                 cwbvhUnpackBounds(asuint(rD.y < 0 ? n4.x : n2.z)), cwbvhUnpackBounds(asuint(rD.y < 0 ? n2.z : n4.x)),
                 cwbvhUnpackBounds(asuint(rD.z < 0 ? n4.z : n3.x)), cwbvhUnpackBounds(asuint(rD.z < 0 ? n3.x : n4.z)),
-                idir, orig, tmax);
+                idir, orig, tmin, tmax);
             hitmask |= cwbvhChildHits(asuint(n1.w), octinv4, // Second 4 children.
                 cwbvhUnpackBounds(asuint(rD.x < 0 ? n3.w : n2.y)), cwbvhUnpackBounds(asuint(rD.x < 0 ? n2.y : n3.w)),
                 cwbvhUnpackBounds(asuint(rD.y < 0 ? n4.y : n2.w)), cwbvhUnpackBounds(asuint(rD.y < 0 ? n2.w : n4.y)),
                 cwbvhUnpackBounds(asuint(rD.z < 0 ? n4.w : n3.y)), cwbvhUnpackBounds(asuint(rD.z < 0 ? n3.y : n4.w)),
-                idir, orig, tmax);
+                idir, orig, tmin, tmax);
 
             nodeGroup.y = (hitmask & 0xFF000000u) | (e4 >> 24);
             triangleGroup.y = hitmask & 0x00FFFFFFu;
@@ -151,7 +156,12 @@ CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmax, bool anyHit)
             const float3 e2 = CWBVHTriangles[triAddr + 1].xyz; // v1 - v0
             const float4 v0 = CWBVHTriangles[triAddr + 2];     // w: primitive index
             const float3 r = cross(direction, e1);
-            const float a = dot(e2, r);
+            const float a = dot(e2, r); // -dot(direction, (v1 - v0) x (v2 - v0)): positive from the front.
+            if (cullBackFaces && !(a > 0))
+            {
+                continue;
+            }
+
             const float f = 1.0f / a;
             const float3 s = origin - v0.xyz;
             const float u = f * dot(s, r);
@@ -163,7 +173,7 @@ CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmax, bool anyHit)
             }
 
             const float d = f * dot(e1, q);
-            if (!(d > 0 && d < tmax))
+            if (!(d > tmin && d < tmax))
             {
                 continue;
             }
@@ -199,14 +209,14 @@ CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmax, bool anyHit)
     return hit;
 }
 
-// Nearest hit along the ray within (0, tmax). hit.t < tmax if something was hit.
-CWBVHHit traceRayCWBVH(float3 origin, float3 direction, float tmax)
+// Nearest hit along the ray within (tmin, tmax). hit.t < tmax if something was hit.
+CWBVHHit traceRayCWBVH(float3 origin, float3 direction, float tmin, float tmax, bool cullBackFaces)
 {
-    return cwbvhTraverse(origin, direction, tmax, false);
+    return cwbvhTraverse(origin, direction, tmin, tmax, false, cullBackFaces);
 }
 
-// Whether anything is hit along the ray within (0, tmax).
-bool isOccludedCWBVH(float3 origin, float3 direction, float tmax)
+// Whether anything is hit along the ray within (tmin, tmax), from either side.
+bool isOccludedCWBVH(float3 origin, float3 direction, float tmin, float tmax)
 {
-    return cwbvhTraverse(origin, direction, tmax, true).t < tmax;
+    return cwbvhTraverse(origin, direction, tmin, tmax, true, false).t < tmax;
 }

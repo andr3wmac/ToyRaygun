@@ -17,12 +17,12 @@ A fun project to explore the differences between DirectX 12, Metal, and Vulkan r
 - Multi-bounce lighting
 - Dear ImGui overlay (windowed only)
 - Free-view camera (WASD + right mouse drag)
+- Software raytracing (D3D12 and Vulkan) for GPUs without hardware raytracing: a wavefront path tracer in compute shaders, tracing a CWBVH built with TinyBVH. Renders the same image as hardware raytracing.
 - Switching backend (D3D12 / Vulkan) and raytracing mode (hardware / software) at runtime from the overlay
 
 # To Be Completed
 
 - OBJ and Texture support
-- Software raytracing (compute shaders + CWBVH) for GPUs without hardware raytracing. The BVH and its traversal work (D3D12 and Vulkan), for now the mode shows a debug view of what the camera rays hit, without lighting.
 
 # Usage
 
@@ -45,7 +45,7 @@ ToyRaygun [--backend <name>] [--software-rt] [--output <file.png>] [--frames <co
 - [Dear ImGui](https://github.com/ocornut/imgui) (v1.93.1) for the UI overlay. The core is prebuilt in `lib/imgui/lib`, the SDL2, DX12, Vulkan and Metal backends are compiled from `lib/imgui/backends`.
 - [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) (v1.9.2609) compiles the HLSL shaders to DXIL for D3D12 and SPIR-V for Vulkan.
 - [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers), [volk](https://github.com/zeux/volk) (vulkan-sdk-1.4.363.0) and [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (v3.5.0) for Vulkan.
-- [TinyBVH](https://github.com/jbikker/tinybvh) (v1.9.2) builds the BVH for software raytracing. Its CWBVH traversal kernel is ported to HLSL in `runtime/shaders/hlsl/TraverseCWBVH.hlsl`.
+- [TinyBVH](https://github.com/jbikker/tinybvh) (v1.9.2) builds the BVH for software raytracing. Its CWBVH traversal kernel is ported to HLSL in `runtime/shaders/hlsl/SoftwareRaytracing/TraverseCWBVH.hlsl`.
 
 # Screenshots
 

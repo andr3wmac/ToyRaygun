@@ -11,6 +11,7 @@
 
 #include "engine/Engine.h"
 #include "engine/Renderer.h"
+#include "engine/SoftwareRT/Wavefront.h"
 #include "engine/D3D12/D3D12Shader.h"
 #include "engine/D3D12/D3D12Device.h"
 #include "engine/Uniforms.h"
@@ -113,16 +114,24 @@ class D3D12Renderer : public toyraygun::Renderer
         void createRaytracingPipeline();
         void performRaytracing();
 
-        // Software raytracing: a compute pass tracing rays against a CWBVH built on the CPU (see
-        // CWBVH.h), used instead of DXR when it isn't available. The BVH's nodes and triangles are
-        // uploaded as they are into two default heap buffers.
+        // Software raytracing: compute passes tracing rays against a CWBVH built on the CPU (see
+        // CWBVH.h), used instead of DXR when it isn't available. It's a wavefront path tracer (see
+        // Wavefront.h): a compute pipeline per kernel, all with the same root signature. The BVH's
+        // nodes and triangles are uploaded as they are into two default heap buffers. The per path
+        // buffers hold one element per pixel, so they're recreated with the output textures, reusing
+        // their descriptors.
         D3D12Buffer m_cwbvhNodes;
         D3D12Buffer m_cwbvhTriangles;
+        D3D12Buffer m_wavefrontPaths;
+        D3D12Buffer m_wavefrontHits;
+        D3D12Buffer m_wavefrontShadowRays;
+        UINT m_wavefrontDescriptorIndices[3];
         ComPtr<ID3D12RootSignature> m_softwareRaytracingRootSignature;
-        ComPtr<ID3D12PipelineState> m_softwareRaytracingStateObject;
+        ComPtr<ID3D12PipelineState> m_wavefrontStateObjects[(int)toyraygun::WavefrontKernel::Count];
 
         void buildSoftwareBVH(toyraygun::Scene* scene);
-        void createSoftwareRaytracingPipeline();
+        void createWavefrontBuffers();
+        void createWavefrontPipelines();
         void performSoftwareRaytracing();
         void createDefaultBufferFromData(D3D12Buffer& buffer, const void* data, UINT64 size, const wchar_t* name);
 

@@ -33,7 +33,7 @@ static VkPipelineRenderingCreateInfo colorAttachmentInfo(const VkFormat& format)
 VulkanRenderer::VulkanRenderer() :
     m_uniforms{},
     m_raytracingModule(VK_NULL_HANDLE),
-    m_softwareRaytracingModule(VK_NULL_HANDLE),
+    m_wavefrontModules{},
     m_accumulateModule(VK_NULL_HANDLE),
     m_postProcessingVertexModule(VK_NULL_HANDLE),
     m_postProcessingFragmentModule(VK_NULL_HANDLE),
@@ -46,7 +46,7 @@ VulkanRenderer::VulkanRenderer() :
     m_missRegion{},
     m_hitRegion{},
     m_callableRegion{},
-    m_softwareRaytracingPipeline(VK_NULL_HANDLE),
+    m_wavefrontPipelines{},
     m_accumulatePipeline(VK_NULL_HANDLE),
     m_postProcessingPipeline(VK_NULL_HANDLE),
     m_captureRecorded(false)
@@ -92,7 +92,8 @@ bool VulkanRenderer::init()
     return createUniformBuffers()
         && createDescriptors()
         && createOutputTextures()
-        && createRandomTexture();
+        && createRandomTexture()
+        && (m_raytracingMode == RaytracingMode::Hardware || createWavefrontBuffers());
 }
 
 void VulkanRenderer::destroy()
@@ -110,11 +111,14 @@ void VulkanRenderer::destroy()
     shutdownImGui();
 
     vkDestroyPipeline(device, m_raytracingPipeline, nullptr);
-    vkDestroyPipeline(device, m_softwareRaytracingPipeline, nullptr);
+    for (VkPipeline& pipeline : m_wavefrontPipelines)
+    {
+        vkDestroyPipeline(device, pipeline, nullptr);
+        pipeline = VK_NULL_HANDLE;
+    }
     vkDestroyPipeline(device, m_accumulatePipeline, nullptr);
     vkDestroyPipeline(device, m_postProcessingPipeline, nullptr);
     m_raytracingPipeline = VK_NULL_HANDLE;
-    m_softwareRaytracingPipeline = VK_NULL_HANDLE;
     m_accumulatePipeline = VK_NULL_HANDLE;
     m_postProcessingPipeline = VK_NULL_HANDLE;
     m_device.destroyBuffer(m_shaderBindingTable);
@@ -130,10 +134,15 @@ void VulkanRenderer::destroy()
     vkDestroySampler(device, m_postProcessingSampler, nullptr);
     m_postProcessingSampler = VK_NULL_HANDLE;
 
-    for (VkShaderModule* module : { &m_raytracingModule, &m_softwareRaytracingModule, &m_accumulateModule, &m_postProcessingVertexModule, &m_postProcessingFragmentModule })
+    for (VkShaderModule* module : { &m_raytracingModule, &m_accumulateModule, &m_postProcessingVertexModule, &m_postProcessingFragmentModule })
     {
         vkDestroyShaderModule(device, *module, nullptr);
         *module = VK_NULL_HANDLE;
+    }
+    for (VkShaderModule& module : m_wavefrontModules)
+    {
+        vkDestroyShaderModule(device, module, nullptr);
+        module = VK_NULL_HANDLE;
     }
 
     for (VulkanDevice::Buffer& buffer : m_uniformBuffers)
@@ -145,6 +154,7 @@ void VulkanRenderer::destroy()
     destroyAccelerationStructure(m_bottomLevelAS);
     m_device.destroyBuffer(m_cwbvhNodes);
     m_device.destroyBuffer(m_cwbvhTriangles);
+    destroyWavefrontBuffers();
     m_device.destroyBuffer(m_indexBuffer);
     m_device.destroyBuffer(m_vertexBuffer);
     m_device.destroyBuffer(m_materialIDBuffer);
@@ -180,7 +190,7 @@ void VulkanRenderer::loadScene(Scene* scene)
     }
     else
     {
-        if (!buildSoftwareBVH(scene) || !createSoftwareRaytracingPipeline())
+        if (!buildSoftwareBVH(scene) || !createWavefrontPipelines())
         {
             std::cerr << "Failed to create the Vulkan software raytracing pipeline." << std::endl;
             std::abort();
@@ -284,10 +294,13 @@ bool VulkanRenderer::createShaderModules()
     }
     else
     {
-        m_softwareRaytracingModule = createShaderModule("SoftwareRaytracing", ShaderFunctionType::None);
-        if (m_softwareRaytracingModule == VK_NULL_HANDLE)
+        for (int i = 0; i < (int)WavefrontKernel::Count; ++i)
         {
-            return false;
+            m_wavefrontModules[i] = createShaderModule(getWavefrontKernelInfo((WavefrontKernel)i).shaderName, ShaderFunctionType::None);
+            if (m_wavefrontModules[i] == VK_NULL_HANDLE)
+            {
+                return false;
+            }
         }
     }
 
@@ -402,6 +415,9 @@ bool VulkanRenderer::createDescriptors()
             { 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // CWBVHNodes
             { 6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // CWBVHTriangles
             { 7, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // uniforms
+            { 8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // Paths
+            { 9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // Hits
+            { 10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // ShadowRays
         }, poolSizes, "Software raytracing"))
         && createPassLayout(m_accumulateLayout, {
             { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // InputTexture
@@ -1152,41 +1168,73 @@ void VulkanRenderer::performRaytracing(VkCommandBuffer cmd)
 // Software raytracing
 // ---------------------------------------------------------------------------------------------
 
-bool VulkanRenderer::createSoftwareRaytracingPipeline()
+bool VulkanRenderer::createWavefrontBuffers()
 {
-    std::string entryPoint = getShader("SoftwareRaytracing")->getFunction(ShaderFunctionType::Compute);
+    // GPU local, only ever accessed by the kernels, and without initial contents: generate writes
+    // every path, shade every shadow ray, and shade only reads the hits that extend just wrote.
+    const VkDeviceSize pathCount = (VkDeviceSize)m_width * (VkDeviceSize)m_height;
+    if (!m_device.createBuffer(m_wavefrontPaths, pathCount * kWavefrontPathStride, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0, "Wavefront paths")
+        || !m_device.createBuffer(m_wavefrontHits, pathCount * kWavefrontHitStride, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0, "Wavefront hits")
+        || !m_device.createBuffer(m_wavefrontShadowRays, pathCount * kWavefrontShadowRayStride, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0, "Wavefront shadow rays"))
+    {
+        return false;
+    }
 
-    VkComputePipelineCreateInfo createInfo = {};
-    createInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    createInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    createInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    createInfo.stage.module = m_softwareRaytracingModule;
-    createInfo.stage.pName = entryPoint.c_str();
-    createInfo.layout = m_softwareRaytracingLayout.pipelineLayout;
+    writeStorageBufferDescriptors(m_softwareRaytracingLayout, 8, m_wavefrontPaths);       // Paths
+    writeStorageBufferDescriptors(m_softwareRaytracingLayout, 9, m_wavefrontHits);        // Hits
+    writeStorageBufferDescriptors(m_softwareRaytracingLayout, 10, m_wavefrontShadowRays); // ShadowRays
+    return true;
+}
 
-    VK_CHECK(vkCreateComputePipelines(m_device.getDevice(), VK_NULL_HANDLE, 1, &createInfo, nullptr, &m_softwareRaytracingPipeline));
-    m_device.setObjectName(VK_OBJECT_TYPE_PIPELINE, (uint64_t)m_softwareRaytracingPipeline, "Software raytracing");
+void VulkanRenderer::destroyWavefrontBuffers()
+{
+    m_device.destroyBuffer(m_wavefrontPaths);
+    m_device.destroyBuffer(m_wavefrontHits);
+    m_device.destroyBuffer(m_wavefrontShadowRays);
+}
+
+bool VulkanRenderer::createWavefrontPipelines()
+{
+    for (int i = 0; i < (int)WavefrontKernel::Count; ++i)
+    {
+        const WavefrontKernelInfo& kernel = getWavefrontKernelInfo((WavefrontKernel)i);
+
+        VkComputePipelineCreateInfo createInfo = {};
+        createInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        createInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        createInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        createInfo.stage.module = m_wavefrontModules[i];
+        createInfo.stage.pName = kernel.entryPoint;
+        createInfo.layout = m_softwareRaytracingLayout.pipelineLayout;
+
+        VK_CHECK(vkCreateComputePipelines(m_device.getDevice(), VK_NULL_HANDLE, 1, &createInfo, nullptr, &m_wavefrontPipelines[i]));
+        m_device.setObjectName(VK_OBJECT_TYPE_PIPELINE, (uint64_t)m_wavefrontPipelines[i], kernel.shaderName);
+    }
+
     return true;
 }
 
 void VulkanRenderer::performSoftwareRaytracing(VkCommandBuffer cmd)
 {
-    // As in performRaytracing(): wait for the previous frame's accumulate pass to finish reading
-    // the raytracing output before overwriting it.
-    imageBarrier(cmd, m_raytracingOutput.image,
-        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_softwareRaytracingPipeline);
-
+    // All kernels use the same layout, so the set stays bound while the pipelines change.
     VkDescriptorSet set = m_softwareRaytracingLayout.sets[m_device.getFrameSlot()];
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_softwareRaytracingLayout.pipelineLayout, 0, 1, &set, 0, nullptr);
 
-    // One thread per pixel in 8x8 groups ([numthreads(8, 8, 1)]), the shader skips the threads
-    // past the edges.
-    const uint32_t groupSize = 8;
-    vkCmdDispatch(cmd, (m_raytracingOutput.width + groupSize - 1) / groupSize, (m_raytracingOutput.height + groupSize - 1) / groupSize, 1);
+    const uint32_t groupCount = getWavefrontGroupCount(m_raytracingOutput.width, m_raytracingOutput.height);
+    for (WavefrontKernel kernel : kWavefrontSchedule)
+    {
+        // Each kernel reads and writes what the one before it wrote: the per path buffers and the
+        // raytracing output. A global barrier covers them all (the image stays in GENERAL). Before
+        // the first kernel it orders the overwrites after the previous frame's kernels and its
+        // accumulate pass, which read the raytracing output, the counterpart of the barrier at the
+        // start of performRaytracing().
+        memoryBarrier(cmd,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_wavefrontPipelines[(int)kernel]);
+        vkCmdDispatch(cmd, groupCount, 1, 1);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1219,6 +1267,17 @@ bool VulkanRenderer::prepareWindowFrame()
         {
             std::cerr << "Failed to resize Vulkan render textures." << std::endl;
             std::abort();
+        }
+
+        // Software raytracing's per path buffers have an element per pixel too.
+        if (m_raytracingMode == RaytracingMode::Software)
+        {
+            destroyWavefrontBuffers();
+            if (!createWavefrontBuffers())
+            {
+                std::cerr << "Failed to resize the Vulkan software raytracing buffers." << std::endl;
+                std::abort();
+            }
         }
     }
 
