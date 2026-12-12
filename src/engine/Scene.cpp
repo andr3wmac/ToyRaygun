@@ -4,140 +4,349 @@
  */
 
 #include "Scene.h"
-#include "engine/Renderer.h"
 using namespace toyraygun;
 
+#include <nlohmann/json.hpp>
+
+#include <fstream>
+#include <initializer_list>
 #include <iostream>
-#include <limits>
-#include <bx/math.h>
+#include <stdexcept>
 
-static bx::Vec3 cubeVertices[] = {
-    bx::Vec3(-0.5f, -0.5f, -0.5f),
-    bx::Vec3( 0.5f, -0.5f, -0.5f),
-    bx::Vec3(-0.5f,  0.5f, -0.5f),
-    bx::Vec3( 0.5f,  0.5f, -0.5f),
-    bx::Vec3(-0.5f, -0.5f,  0.5f),
-    bx::Vec3( 0.5f, -0.5f,  0.5f),
-    bx::Vec3(-0.5f,  0.5f,  0.5f),
-    bx::Vec3( 0.5f,  0.5f,  0.5f),
-};
+static const char* kBuiltinCubeName = "builtin:cube";
+static const char* kBuiltinPlaneName = "builtin:plane";
 
-void Scene::addCube(bx::Vec3 color, float* transformMtx)
+void Transform::toMatrix(float* mtxOut) const
 {
-    bx::Vec3 verts[] = {
-        cubeVertices[0],
-        cubeVertices[1],
-        cubeVertices[2],
-        cubeVertices[3],
-        cubeVertices[4],
-        cubeVertices[5],
-        cubeVertices[6],
-        cubeVertices[7]
-    };
-    
-    uint32_t tris[] = {
-        0, 4, 6,
-        0, 6, 2,
-        
-        1, 3, 7,
-        1, 7, 5,
-        
-        0, 1, 5,
-        0, 5, 4,
-        
-        2, 6, 7,
-        2, 7, 3,
-        
-        0, 2, 3,
-        0, 3, 1,
-        
-        4, 5, 7,
-        4, 7, 6
-    };
-    
-    addGeometry(verts, tris, 12, transformMtx, color, MATERIAL_DEFAULT);
+    bx::mtxSRT(mtxOut,
+        scale.x, scale.y, scale.z,
+        bx::toRad(rotation.x), bx::toRad(rotation.y), bx::toRad(rotation.z),
+        position.x, position.y, position.z);
 }
 
-void Scene::addPlane(bx::Vec3 color, float* transformMtx)
+static Mesh createCubeMesh()
 {
-    bx::Vec3 verts[] = {
-        cubeVertices[0],
-        cubeVertices[1],
-        cubeVertices[5],
-        cubeVertices[4]
+    Mesh mesh;
+    mesh.name = kBuiltinCubeName;
+    mesh.positions = {
+        bx::Vec3(-0.5f, -0.5f, -0.5f),
+        bx::Vec3( 0.5f, -0.5f, -0.5f),
+        bx::Vec3(-0.5f,  0.5f, -0.5f),
+        bx::Vec3( 0.5f,  0.5f, -0.5f),
+        bx::Vec3(-0.5f, -0.5f,  0.5f),
+        bx::Vec3( 0.5f, -0.5f,  0.5f),
+        bx::Vec3(-0.5f,  0.5f,  0.5f),
+        bx::Vec3( 0.5f,  0.5f,  0.5f),
     };
-    
-    uint32_t tris[] = {
+    mesh.indices = {
+        0, 4, 6,   0, 6, 2,  // -X
+        1, 3, 7,   1, 7, 5,  // +X
+        0, 1, 5,   0, 5, 4,  // -Y
+        2, 6, 7,   2, 7, 3,  // +Y
+        0, 2, 3,   0, 3, 1,  // -Z
+        4, 5, 7,   4, 7, 6,  // +Z
+    };
+    return mesh;
+}
+
+static Mesh createPlaneMesh()
+{
+    Mesh mesh;
+    mesh.name = kBuiltinPlaneName;
+    mesh.positions = {
+        bx::Vec3(-0.5f, 0.0f, -0.5f),
+        bx::Vec3( 0.5f, 0.0f, -0.5f),
+        bx::Vec3( 0.5f, 0.0f,  0.5f),
+        bx::Vec3(-0.5f, 0.0f,  0.5f),
+    };
+    mesh.indices = {
         0, 2, 1,
         0, 3, 2,
     };
-    
-    addGeometry(verts, tris, 2, transformMtx, color, MATERIAL_DEFAULT);
+    return mesh;
 }
 
-void Scene::addAreaLight(bx::Vec3 color, float* transformMtx)
+uint32_t Scene::getBuiltinMesh(BuiltinMesh type)
 {
-    bx::Vec3 verts[] = {
-        cubeVertices[0],
-        cubeVertices[1],
-        cubeVertices[5],
-        cubeVertices[4]
-    };
-    
-    uint32_t tris[] = {
-        0, 2, 1,
-        0, 3, 2,
-    };
-    
-    addGeometry(verts, tris, 2, transformMtx, color, MATERIAL_EMISSIVE);
-}
-
-bx::Vec3 applyTransform(bx::Vec3 input, float* transformMtx, float w)
-{
-    float point[4] = { input.x, input.y, input.z, w };
-    float transformedPoint[4];
-    bx::vec4MulMtx(transformedPoint, point, transformMtx);
-    return bx::Vec3(transformedPoint[0], transformedPoint[1], transformedPoint[2]);
-}
-
-void Scene::addGeometry(bx::Vec3* vertices,
-                        uint32_t* indices,
-                        int triangleCount,
-                        float* transformMtx,
-                        bx::Vec3 color,
-                        unsigned int materialID)
-{
-    if (triangleCount <= 0)
+    const char* name = (type == BuiltinMesh::Cube) ? kBuiltinCubeName : kBuiltinPlaneName;
+    int existing = findMesh(name);
+    if (existing >= 0)
     {
-        return;
+        return (uint32_t)existing;
     }
 
-    const uint64_t indexCount = static_cast<uint64_t>(triangleCount) * 3;
-    constexpr uint64_t maxVertexCount = uint64_t{std::numeric_limits<uint32_t>::max()} + 1;
-    if (indexCount > maxVertexCount || m_vertexBuffer.size() > maxVertexCount - indexCount)
-    {
-        std::cerr << "Scene geometry exceeds the 32-bit vertex index limit.\n";
-        return;
-    }
+    meshes.push_back(type == BuiltinMesh::Cube ? createCubeMesh() : createPlaneMesh());
+    return (uint32_t)(meshes.size() - 1);
+}
 
-    for (size_t i = 0; i < indexCount; i += 3)
+uint32_t Scene::addMaterial(const std::string& name, bx::Vec3 albedo)
+{
+    Material material;
+    material.name = name;
+    material.albedo = albedo;
+    materials.push_back(material);
+    return (uint32_t)(materials.size() - 1);
+}
+
+uint32_t Scene::addObject(const std::string& name, uint32_t mesh, uint32_t material, const Transform& transform)
+{
+    SceneObject object;
+    object.name = name;
+    object.mesh = mesh;
+    object.material = material;
+    object.transform = transform;
+    objects.push_back(object);
+    return (uint32_t)(objects.size() - 1);
+}
+
+uint32_t Scene::addAreaLight(const std::string& name, bx::Vec3 color, const Transform& transform)
+{
+    SceneLight light;
+    light.name = name;
+    light.color = color;
+    light.transform = transform;
+    lights.push_back(light);
+    return (uint32_t)(lights.size() - 1);
+}
+
+int Scene::findMesh(const std::string& name) const
+{
+    for (size_t i = 0; i < meshes.size(); ++i)
     {
-        uint32_t idx[] = { indices[i], indices[i + 1], indices[i + 2] };
-        bx::Vec3 normal = bx::calcNormal(vertices[idx[0]], vertices[idx[1]], vertices[idx[2]]);
-        
-        for (int j = 0; j < 3; ++j)
+        if (meshes[i].name == name)
         {
-            bx::Vec3 xfrmVert = applyTransform(vertices[idx[j]], transformMtx, 1.0f);
-            bx::Vec3 xfrmNormal = applyTransform(normal, transformMtx, 0.0f);
-            xfrmNormal = bx::normalize(xfrmNormal);
-
-            m_vertexBuffer.push_back(xfrmVert);
-            m_indexBuffer.push_back(static_cast<uint32_t>(m_vertexBuffer.size() - 1));
-            m_normalBuffer.push_back(xfrmNormal);
-            m_colorBuffer.push_back(color);
+            return (int)i;
         }
-        
-        // Materials are per-triangle, not per vertex.
-        m_materialIDBuffer.push_back(materialID);
+    }
+    return -1;
+}
+
+int Scene::findMaterial(const std::string& name) const
+{
+    for (size_t i = 0; i < materials.size(); ++i)
+    {
+        if (materials[i].name == name)
+        {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+void Scene::clear()
+{
+    *this = Scene();
+}
+
+// Scene file loading. Errors are thrown as std::runtime_error naming where in the file they are
+// (e.g. "objects[2].position") and caught in loadFromFile().
+namespace
+{
+    using json = nlohmann::json;
+
+    const int kSceneFileVersion = 1;
+
+    std::runtime_error loadError(const std::string& where, const std::string& message)
+    {
+        return std::runtime_error(where + ": " + message);
+    }
+
+    const json& requireField(const json& object, const char* key, const std::string& where)
+    {
+        auto it = object.find(key);
+        if (it == object.end())
+        {
+            throw loadError(where, std::string("missing \"") + key + "\"");
+        }
+        return *it;
+    }
+
+    std::string readString(const json& value, const std::string& where)
+    {
+        if (!value.is_string())
+        {
+            throw loadError(where, "expected a string");
+        }
+        return value.get<std::string>();
+    }
+
+    bx::Vec3 readVec3(const json& value, const std::string& where)
+    {
+        if (!value.is_array() || value.size() != 3 || !value[0].is_number() || !value[1].is_number() || !value[2].is_number())
+        {
+            throw loadError(where, "expected an array of 3 numbers");
+        }
+        return bx::Vec3(value[0].get<float>(), value[1].get<float>(), value[2].get<float>());
+    }
+
+    bx::Vec3 readOptionalVec3(const json& object, const char* key, bx::Vec3 defaultValue, const std::string& where)
+    {
+        auto it = object.find(key);
+        return (it == object.end()) ? defaultValue : readVec3(*it, where + "." + key);
+    }
+
+    const json& readArray(const json& root, const char* key)
+    {
+        static const json empty = json::array();
+        auto it = root.find(key);
+        if (it == root.end())
+        {
+            return empty;
+        }
+        if (!it->is_array())
+        {
+            throw loadError(key, "expected an array");
+        }
+        return *it;
+    }
+
+    void requireObject(const json& value, const std::string& where)
+    {
+        if (!value.is_object())
+        {
+            throw loadError(where, "expected an object");
+        }
+    }
+
+    // Unknown keys are most likely typos ("postion"), which would otherwise silently fall back to defaults.
+    void warnUnknownKeys(const json& object, std::initializer_list<const char*> known, const std::string& where)
+    {
+        for (auto it = object.begin(); it != object.end(); ++it)
+        {
+            bool isKnown = false;
+            for (const char* key : known)
+            {
+                isKnown |= (it.key() == key);
+            }
+            if (!isKnown)
+            {
+                std::cerr << "Warning: " << where << ": unknown key \"" << it.key() << "\" ignored." << std::endl;
+            }
+        }
+    }
+
+    Transform readTransform(const json& object, const std::string& where)
+    {
+        Transform transform;
+        transform.position = readOptionalVec3(object, "position", transform.position, where);
+        transform.rotation = readOptionalVec3(object, "rotation", transform.rotation, where);
+        transform.scale = readOptionalVec3(object, "scale", transform.scale, where);
+        return transform;
+    }
+
+    void loadScene(Scene& scene, const json& root)
+    {
+        requireObject(root, "scene");
+        warnUnknownKeys(root, { "version", "camera", "materials", "objects", "lights" }, "scene");
+
+        const json& version = requireField(root, "version", "scene");
+        if (!version.is_number_integer() || version.get<int>() != kSceneFileVersion)
+        {
+            throw loadError("version", "unsupported scene file version " + version.dump() + ", expected " + std::to_string(kSceneFileVersion));
+        }
+
+        auto camera = root.find("camera");
+        if (camera != root.end())
+        {
+            requireObject(*camera, "camera");
+            warnUnknownKeys(*camera, { "position", "lookAt" }, "camera");
+            scene.camera.position = readOptionalVec3(*camera, "position", scene.camera.position, "camera");
+            scene.camera.lookAt = readOptionalVec3(*camera, "lookAt", scene.camera.lookAt, "camera");
+        }
+
+        const json& materials = readArray(root, "materials");
+        for (size_t i = 0; i < materials.size(); ++i)
+        {
+            const std::string where = "materials[" + std::to_string(i) + "]";
+            const json& material = materials[i];
+            requireObject(material, where);
+            warnUnknownKeys(material, { "name", "albedo" }, where);
+
+            const std::string name = readString(requireField(material, "name", where), where + ".name");
+            if (scene.findMaterial(name) >= 0)
+            {
+                throw loadError(where, "duplicate material name \"" + name + "\"");
+            }
+            scene.addMaterial(name, readOptionalVec3(material, "albedo", Material().albedo, where));
+        }
+
+        const json& objects = readArray(root, "objects");
+        for (size_t i = 0; i < objects.size(); ++i)
+        {
+            const std::string where = "objects[" + std::to_string(i) + "]";
+            const json& object = objects[i];
+            requireObject(object, where);
+            warnUnknownKeys(object, { "name", "mesh", "material", "position", "rotation", "scale" }, where);
+
+            const std::string name = readString(requireField(object, "name", where), where + ".name");
+
+            const std::string meshName = readString(requireField(object, "mesh", where), where + ".mesh");
+            uint32_t mesh = 0;
+            if (meshName == "builtin:cube")
+            {
+                mesh = scene.getBuiltinMesh(Scene::BuiltinMesh::Cube);
+            }
+            else if (meshName == "builtin:plane")
+            {
+                mesh = scene.getBuiltinMesh(Scene::BuiltinMesh::Plane);
+            }
+            else
+            {
+                throw loadError(where + ".mesh", "unknown mesh \"" + meshName + "\" (only builtin:cube and builtin:plane are supported)");
+            }
+
+            const std::string materialName = readString(requireField(object, "material", where), where + ".material");
+            const int material = scene.findMaterial(materialName);
+            if (material < 0)
+            {
+                throw loadError(where + ".material", "unknown material \"" + materialName + "\"");
+            }
+
+            scene.addObject(name, mesh, (uint32_t)material, readTransform(object, where));
+        }
+
+        const json& lights = readArray(root, "lights");
+        for (size_t i = 0; i < lights.size(); ++i)
+        {
+            const std::string where = "lights[" + std::to_string(i) + "]";
+            const json& light = lights[i];
+            requireObject(light, where);
+            warnUnknownKeys(light, { "name", "type", "color", "position", "rotation", "scale" }, where);
+
+            const std::string name = readString(requireField(light, "name", where), where + ".name");
+            const std::string type = readString(requireField(light, "type", where), where + ".type");
+            if (type != "area")
+            {
+                throw loadError(where + ".type", "unknown light type \"" + type + "\" (only \"area\" is supported)");
+            }
+
+            scene.addAreaLight(name, readOptionalVec3(light, "color", SceneLight().color, where), readTransform(light, where));
+        }
+    }
+}
+
+bool Scene::loadFromFile(const std::string& path)
+{
+    std::ifstream file(path);
+    if (!file)
+    {
+        std::cerr << "Failed to open scene file " << path << std::endl;
+        return false;
+    }
+
+    try
+    {
+        // Comments are allowed, scene files are meant to be edited by hand too.
+        const json root = json::parse(file, nullptr, true, true);
+
+        Scene loaded;
+        loadScene(loaded, root);
+        *this = std::move(loaded);
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "Failed to load scene " << path << ": " << e.what() << std::endl;
+        return false;
     }
 }

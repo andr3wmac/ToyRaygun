@@ -6,6 +6,7 @@
 #include "engine/Engine.h"
 #include "engine/FreeCamera.h"
 #include "engine/Renderer.h"
+#include "engine/SceneRenderData.h"
 #include "engine/Shader.h"
 using namespace toyraygun;
 
@@ -17,9 +18,8 @@ using namespace toyraygun;
 #include <cstdlib>
 #include <utility>
 
-#include "cornellBox.h"
-
 static const int kDefaultHeadlessFrames = 256;
+static const char* kDefaultScenePath = "scenes/cornell_box.json";
 
 // What the renderer is built from. Changing either at runtime destroys the renderer and builds a
 // new one, while the scene and camera carry over.
@@ -34,7 +34,8 @@ struct RenderSettings
 
 static void printUsage(const char* exeName)
 {
-    std::cout << "Usage: " << exeName << " [--backend <name>] [--software-rt] [--output <file.png>] [--frames <count>]" << std::endl;
+    std::cout << "Usage: " << exeName << " [--scene <file.json>] [--backend <name>] [--software-rt] [--output <file.png>] [--frames <count>]" << std::endl;
+    std::cout << "  --scene <file.json> Scene file to load (default " << kDefaultScenePath << ", relative to the runtime folder)." << std::endl;
     std::cout << "  --backend <name>    Rendering backend to use." << std::endl;
     std::cout << "  --software-rt       Trace rays in compute shaders even if the GPU supports hardware raytracing." << std::endl;
     std::cout << "  --output <file.png> Render without a window and save the final frame as a PNG." << std::endl;
@@ -94,7 +95,7 @@ static void destroyRenderer(Renderer*& renderer)
 // Creates a renderer for the engine's current backend: device, shaders and the GPU copy of the
 // scene. raytracingMode is a request, the renderer falls back to software if the GPU can't do
 // hardware raytracing. Returns nullptr on failure.
-static Renderer* createRenderer(RaytracingMode raytracingMode, Scene* scene, const FreeCamera& camera)
+static Renderer* createRenderer(RaytracingMode raytracingMode, const SceneRenderData& scene, const FreeCamera& camera)
 {
     const char* backendName = Engine::getBackendName(Engine::instance()->getBackend());
 
@@ -158,7 +159,7 @@ static Renderer* createRenderer(RaytracingMode raytracingMode, Scene* scene, con
 
 // Replaces the renderer with one built from the requested settings. If that fails, the previous
 // settings are restored. Returns false if even that fails and there's no renderer left.
-static bool switchRenderer(Renderer*& renderer, RenderSettings& active, const RenderSettings& requested, Scene* scene, const FreeCamera& camera)
+static bool switchRenderer(Renderer*& renderer, RenderSettings& active, const RenderSettings& requested, const SceneRenderData& scene, const FreeCamera& camera)
 {
     Engine* engine = Engine::instance();
     const RenderSettings previous = active;
@@ -256,13 +257,14 @@ int main (int argc, char *args[])
 {
     RenderBackend backend = Engine::getDefaultBackend();
     RaytracingMode raytracingMode = RaytracingMode::Hardware;
+    std::string scenePath = kDefaultScenePath;
     std::string outputPath;
     int frameCount = 0; // 0 runs until the window is closed.
 
     for (int i = 1; i < argc; ++i)
     {
         std::string arg = args[i];
-        bool takesValue = (arg == "--backend" || arg == "--output" || arg == "--frames");
+        bool takesValue = (arg == "--scene" || arg == "--backend" || arg == "--output" || arg == "--frames");
         if (takesValue && i + 1 >= argc)
         {
             std::cout << "Missing value for " << arg << "." << std::endl;
@@ -270,7 +272,11 @@ int main (int argc, char *args[])
             return -1;
         }
 
-        if (arg == "--backend")
+        if (arg == "--scene")
+        {
+            scenePath = args[++i];
+        }
+        else if (arg == "--backend")
         {
             backend = Engine::parseBackendName(args[++i]);
             if (backend == RenderBackend::None)
@@ -330,14 +336,27 @@ int main (int argc, char *args[])
     }
 
     // The scene and camera outlive the renderer, which is rebuilt when switching backend or raytracing mode.
-    Scene* scene = createCornellBoxScene();
-    FreeCamera camera;
-    camera.setPose(bx::Vec3(0.0f, 1.0f, 3.38f), bx::Vec3(0.0f, 1.0f, -1.0f));
+    // The scene is what gets edited, sceneRenderData is the flattened copy the renderers upload.
+    Scene scene;
+    SceneRenderData sceneRenderData;
+    if (!scene.loadFromFile(scenePath))
+    {
+        engine->destroy();
+        return -1;
+    }
+    if (!sceneRenderData.build(scene))
+    {
+        std::cout << "Failed to build the scene." << std::endl;
+        engine->destroy();
+        return -1;
+    }
 
-    Renderer* renderer = createRenderer(raytracingMode, scene, camera);
+    FreeCamera camera;
+    camera.setPose(scene.camera.position, scene.camera.lookAt);
+
+    Renderer* renderer = createRenderer(raytracingMode, sceneRenderData, camera);
     if (renderer == nullptr)
     {
-        delete scene;
         engine->destroy();
         return -1;
     }
@@ -394,10 +413,9 @@ int main (int argc, char *args[])
 
         if (requestedSettings != activeSettings)
         {
-            if (!switchRenderer(renderer, activeSettings, requestedSettings, scene, camera))
+            if (!switchRenderer(renderer, activeSettings, requestedSettings, sceneRenderData, camera))
             {
                 std::cout << "No working renderer left, exiting." << std::endl;
-                delete scene;
                 engine->destroy();
                 return -1;
             }
@@ -421,7 +439,6 @@ int main (int argc, char *args[])
 
     // Release GPU resources before exit. Vulkan's validation layer reports anything left alive.
     destroyRenderer(renderer);
-    delete scene;
     engine->destroy();
 
     return 0;

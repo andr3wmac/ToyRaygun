@@ -22,7 +22,7 @@ namespace toyraygun
             // Setup
             virtual bool init();
             virtual void destroy();
-            virtual void loadScene(Scene* scene);
+            void uploadScene(const SceneRenderData* scene) override;
 
             // Rendering
             bool prepareWindowFrame() override;
@@ -103,7 +103,7 @@ namespace toyraygun
             VulkanDevice::Buffer m_materialIDBuffer;
             uint32_t m_indexCount;
             uint32_t m_vertexCount;
-            bool buildGeometry(Scene* scene);
+            bool buildGeometry(const SceneRenderData* scene);
 
             // Acceleration structures: a bottom level (BLAS) holding the scene's triangles and a top
             // level (TLAS) with a single instance of it. In Vulkan they're objects that live inside a

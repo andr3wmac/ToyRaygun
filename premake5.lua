@@ -6,9 +6,11 @@ local IMGUI_DIR = path.join(LIB_DIR, "imgui")
 local LINUX_DXC_DIR = path.join(LIB_DIR, "DirectXShaderCompiler/linux-x64")
 local RUNTIME_DIR = "runtime/"
 local SRC_DIR = "src/"
+local BUILD_DIR = path.join("build", _ACTION or "none")
 
 solution "ToyRaygun"
     startproject "ToyRaygun"
+    location (BUILD_DIR)
 
     configurations { "Release", "Debug" }
 
@@ -35,11 +37,11 @@ project "ToyRaygun"
     kind "ConsoleApp"
     language "C++"
     cppdialect "C++20"
-    exceptionhandling "Off"
+    exceptionhandling "On"
     rtti "Off"
     warnings "Default"
     characterset "ASCII"
-    location ("build/" .. _ACTION)
+    location (BUILD_DIR)
 
     debugdir (RUNTIME_DIR)
 
@@ -50,6 +52,7 @@ project "ToyRaygun"
 
     addExternalIncludeDirs {
         path.join(LIB_DIR, "bx/include/"),
+        path.join(LIB_DIR, "nlohmann_json/include/"),
         path.join(IMGUI_DIR, "include"),
         path.join(IMGUI_DIR, "backends")
     }
@@ -119,7 +122,6 @@ project "ToyRaygun"
         buildoptions { "/Zc:__cplusplus", "/Zc:preprocessor" }
 
     filter "system:windows"
-        exceptionhandling "On"
         staticruntime "On"
 
         includedirs {
@@ -188,6 +190,7 @@ project "ToyRaygun"
             "bx%{cfg.buildcfg}",
             "imgui%{cfg.buildcfg}",
 
+            "Foundation.framework",
             "Metal.framework",
             "MetalPerformanceShaders.framework",
             "QuartzCore.framework",     
@@ -226,5 +229,6 @@ project "ToyRaygun"
 
     postbuildcommands {
         "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "shaders")) .. "\" \"%{cfg.buildtarget.directory}\"",
-        "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "textures")) .. "\" \"%{cfg.buildtarget.directory}\""
+        "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "textures")) .. "\" \"%{cfg.buildtarget.directory}\"",
+        "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "scenes")) .. "\" \"%{cfg.buildtarget.directory}\""
     }

@@ -28,9 +28,10 @@ A fun project to explore the differences between DirectX 12, Metal, and Vulkan r
 Run from the `runtime` folder:
 
 ```
-ToyRaygun [--backend <name>] [--output <file.png>] [--frames <count>]
+ToyRaygun [--scene <file.json>] [--backend <name>] [--output <file.png>] [--frames <count>]
 ```
 
+- `--scene <file.json>`: scene file to load, defaults to `scenes/cornell_box.json`.
 - `--backend <name>`: rendering backend to use (`d3d12`, `metal`, `vulkan`), defaults to the platform's native API.
 - `--output <file.png>`: render headless (no window) and save the final frame as a PNG. 
 - `--frames <count>`: number of frames to accumulate before exiting. Defaults to 256 with `--output`, otherwise runs until the window is closed.
@@ -40,6 +41,7 @@ ToyRaygun [--backend <name>] [--output <file.png>] [--frames <count>]
 - [bx](https://github.com/bkaradzic/bx) as base library for math, etc.
 - [SDL2](https://www.libsdl.org/) for windowing and input.
 - [stb](https://github.com/nothings/stb) for image I/O.
+- [JSON for Modern C++](https://github.com/nlohmann/json) (v3.12.0) for scene files.
 - [Dear ImGui](https://github.com/ocornut/imgui) (v1.93.1) for the UI overlay. The core is prebuilt in `lib/imgui/lib`, the SDL2, DX12, Vulkan and Metal backends are compiled from `lib/imgui/backends`.
 - [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) (v1.9.2609) compiles the HLSL shaders to DXIL for D3D12 and SPIR-V for Vulkan.
 - [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers), [volk](https://github.com/zeux/volk) (vulkan-sdk-1.4.363.0) and [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (v3.5.0) for Vulkan.

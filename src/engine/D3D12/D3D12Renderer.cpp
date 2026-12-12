@@ -97,7 +97,7 @@ void D3D12Renderer::updateUniforms()
 }
 
 // Initialize scene rendering parameters.
-void D3D12Renderer::loadScene(toyraygun::Scene* scene)
+void D3D12Renderer::uploadScene(const toyraygun::SceneRenderData* scene)
 {
     auto bufferIndex = m_device->GetCurrentBackBufferIndex();
 
@@ -273,7 +273,7 @@ void D3D12Renderer::createDescriptorHeap()
 }
 
 // Build geometry used in the sample.
-void D3D12Renderer::buildGeometry(toyraygun::Scene* scene)
+void D3D12Renderer::buildGeometry(const toyraygun::SceneRenderData* scene)
 {
     auto device = m_device->GetD3DDevice();
 

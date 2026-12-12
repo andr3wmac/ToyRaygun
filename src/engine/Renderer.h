@@ -7,14 +7,11 @@
 #define RENDERER_HEADER_GUARD
 
 #include "engine/Engine.h"
-#include "engine/Scene.h"
+#include "engine/SceneRenderData.h"
 #include "engine/Shader.h"
 #include "engine/Uniforms.h"
 
 #include <bx/math.h>
-
-#define MATERIAL_DEFAULT  1
-#define MATERIAL_EMISSIVE 2
 
 namespace toyraygun
 {
@@ -66,9 +63,16 @@ namespace toyraygun
             float m_projMtx[16];
             float m_viewProjMtx[16];
 
+            // The scene's light, from the last loadScene().
+            AreaLight m_light;
+
             // Fills in the shader uniforms for the current frame (camera, light, frame index), the same
             // for every backend. Backends copy the result into their own GPU buffers.
             void fillUniforms(Uniforms& uniforms);
+
+            // Backends create their GPU copy of the scene here: buffers and acceleration structures.
+            // Only read the data during the call, it isn't kept alive afterwards.
+            virtual void uploadScene(const SceneRenderData* scene);
 
         public:
             Renderer();
@@ -78,7 +82,9 @@ namespace toyraygun
 
             virtual bool init();
             virtual void destroy();
-            virtual void loadScene(Scene* scene);
+
+            // Uploads the scene to the GPU, call once after init() and adding the shaders.
+            void loadScene(const SceneRenderData& scene);
 
             // Apply window changes before building the UI. Returns false when the window can't be drawn.
             virtual bool prepareWindowFrame();

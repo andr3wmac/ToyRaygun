@@ -36,7 +36,7 @@ class D3D12Renderer : public toyraygun::Renderer
         // Setup
         virtual bool init();
         virtual void destroy();
-        virtual void loadScene(toyraygun::Scene* scene);
+        void uploadScene(const toyraygun::SceneRenderData* scene) override;
 
         // Rendering
         bool prepareWindowFrame() override;
@@ -167,7 +167,7 @@ class D3D12Renderer : public toyraygun::Renderer
         void serializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig);
         void createLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline);
         void createDescriptorHeap();
-        void buildGeometry(toyraygun::Scene* scene);
+        void buildGeometry(const toyraygun::SceneRenderData* scene);
         void buildAccelerationStructures();
         void buildShaderTables();
         UINT allocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);

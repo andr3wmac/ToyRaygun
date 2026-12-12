@@ -13,7 +13,7 @@
 
 #import "MetalRenderer.h"
 #include "engine/Renderer.h"
-#include "engine/Scene.h"
+#include "engine/SceneRenderData.h"
 #include "engine/Shader.h"
 #include "engine/Texture.h"
 
@@ -266,7 +266,7 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
         NSLog(@"Failed to create pipeline state, error %@", error);
 }
 
-- (void)loadScene:(toyraygun::Scene*)scene
+- (void)loadScene:(const toyraygun::SceneRenderData*)scene
 {
     _sem = dispatch_semaphore_create(maxFramesInFlight);
     
@@ -734,7 +734,7 @@ void MetalRenderer::destroy()
     _swapchain = nullptr;
 }
 
-void MetalRenderer::loadScene(Scene *scene)
+void MetalRenderer::uploadScene(const SceneRenderData* scene)
 {
     _MetalRenderer* renderer = (_MetalRenderer*)_renderer;
     [renderer loadScene:scene];

@@ -21,7 +21,8 @@ Renderer::Renderer() :
     m_imguiInitialized(false),
     m_eye(0.0f, 0.0, 0.0f),
     m_up(0.0f, 1.0, 0.0f),
-    m_at(0.0f, 0.0, 0.0f)
+    m_at(0.0f, 0.0, 0.0f),
+    m_light()
 {
 
 }
@@ -59,7 +60,14 @@ void Renderer::destroy()
 
 }
 
-void Renderer::loadScene(Scene* scene)
+void Renderer::loadScene(const SceneRenderData& scene)
+{
+    m_light = scene.m_light;
+    resetAccumulation();
+    uploadScene(&scene);
+}
+
+void Renderer::uploadScene(const SceneRenderData* scene)
 {
 
 }
@@ -116,11 +124,7 @@ void Renderer::fillUniforms(Uniforms& uniforms)
     bx::mtxInverse(invViewProjMtx, m_viewProjMtx);
     uniforms.camera.invViewProjMtx.set(invViewProjMtx);
 
-    uniforms.light.position.set(bx::Vec3(0.0f, 1.98f, 0.0f));
-    uniforms.light.forward.set(bx::Vec3(0.0f, -1.0f, 0.0f));
-    uniforms.light.right.set(bx::Vec3(0.25f, 0.0f, 0.0f));
-    uniforms.light.up.set(bx::Vec3(0.0f, 0.0f, 0.25f));
-    uniforms.light.color.set(bx::Vec3(1.0f, 1.0f, 1.0f));
+    uniforms.light = m_light;
 }
 
 void Renderer::requestCapture()

@@ -6,7 +6,7 @@
 #include "VulkanRenderer.h"
 #include "VulkanUtilities.h"
 #include "engine/Engine.h"
-#include "engine/Scene.h"
+#include "engine/SceneRenderData.h"
 #include "engine/Texture.h"
 
 #include <imgui.h>
@@ -146,10 +146,10 @@ void VulkanRenderer::destroy()
     m_device.destroy();
 }
 
-void VulkanRenderer::loadScene(Scene* scene)
+void VulkanRenderer::uploadScene(const SceneRenderData* scene)
 {
     // Shaders are added to the renderer after init(), so their modules are created here.
-    // Not recoverable either way: loadScene() can't report failure, and without these nothing renders.
+    // Not recoverable either way: uploadScene() can't report failure, and without these nothing renders.
     if (!createShaderModules() || !createAccumulatePipeline() || !createPostProcessingPipeline())
     {
         std::cerr << "Failed to create the Vulkan pipelines." << std::endl;
@@ -636,7 +636,7 @@ bool VulkanRenderer::createRandomTexture()
     return true;
 }
 
-bool VulkanRenderer::buildGeometry(Scene* scene)
+bool VulkanRenderer::buildGeometry(const SceneRenderData* scene)
 {
     // Must match struct Vertex in Raytracing.hlsl. -fvk-use-dx-layout gives the StructuredBuffer
     // D3D's tightly packed layout, so this is 36 bytes like D3D12's vertex.

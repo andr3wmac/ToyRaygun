@@ -22,7 +22,7 @@ namespace toyraygun
         bool init() override;
         void destroy() override;
         
-        void loadScene(Scene* scene) override;
+        void uploadScene(const SceneRenderData* scene) override;
         
         bool prepareWindowFrame() override;
         void renderFrame() override;

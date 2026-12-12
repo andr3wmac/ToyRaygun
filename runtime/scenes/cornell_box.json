@@ -1,0 +1,28 @@
+{
+    "version": 1,
+
+    "camera": {
+        "position": [0.0, 1.0, 3.38],
+        "lookAt": [0.0, 1.0, -1.0]
+    },
+
+    "materials": [
+        { "name": "White", "albedo": [0.725, 0.71, 0.68] },
+        { "name": "Red",   "albedo": [0.63, 0.065, 0.05] },
+        { "name": "Green", "albedo": [0.14, 0.491, 0.05] }
+    ],
+
+    "objects": [
+        { "name": "Short Box",  "mesh": "builtin:cube",  "material": "White", "position": [0.3275, 0.3, 0.3725], "rotation": [0.0, 17.188734, 0.0],  "scale": [0.6, 0.6, 0.6] },
+        { "name": "Tall Box",   "mesh": "builtin:cube",  "material": "White", "position": [-0.335, 0.6, -0.29],  "rotation": [0.0, -17.188734, 0.0], "scale": [0.6, 1.2, 0.6] },
+        { "name": "Floor",      "mesh": "builtin:plane", "material": "White", "position": [0.0, 0.0, 0.0],       "rotation": [0.0, 0.0, 0.0],        "scale": [2.0, 1.0, 2.0] },
+        { "name": "Ceiling",    "mesh": "builtin:plane", "material": "White", "position": [0.0, 2.0, 0.0],       "rotation": [0.0, 0.0, 180.0],      "scale": [2.0, 1.0, 2.0] },
+        { "name": "Back Wall",  "mesh": "builtin:plane", "material": "White", "position": [0.0, 1.0, -1.0],      "rotation": [-90.0, 0.0, 0.0],      "scale": [2.0, 1.0, 2.0] },
+        { "name": "Left Wall",  "mesh": "builtin:plane", "material": "Red",   "position": [-1.0, 1.0, 0.0],      "rotation": [0.0, 0.0, 90.0],       "scale": [2.0, 1.0, 2.0] },
+        { "name": "Right Wall", "mesh": "builtin:plane", "material": "Green", "position": [1.0, 1.0, 0.0],       "rotation": [0.0, 0.0, -90.0],      "scale": [2.0, 1.0, 2.0] }
+    ],
+
+    "lights": [
+        { "name": "Ceiling Light", "type": "area", "color": [1.0, 1.0, 1.0], "position": [0.0, 1.98, 0.0], "rotation": [0.0, 0.0, 180.0], "scale": [0.5, 1.0, 0.5] }
+    ]
+}
