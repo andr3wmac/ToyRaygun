@@ -42,6 +42,7 @@ ToyRaygun [--scene <file.json>] [--backend <name>] [--output <file.png>] [--fram
 - [SDL2](https://www.libsdl.org/) for windowing and input.
 - [stb](https://github.com/nothings/stb) for image I/O.
 - [JSON for Modern C++](https://github.com/nlohmann/json) (v3.12.0) for scene files.
+- [tinyobjloader](https://github.com/tinyobjloader/tinyobjloader) (v2.0.1) for loading OBJ meshes.
 - [Dear ImGui](https://github.com/ocornut/imgui) (v1.93.1) for the UI overlay. The core is prebuilt in `lib/imgui/lib`, the SDL2, DX12, Vulkan and Metal backends are compiled from `lib/imgui/backends`.
 - [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) (v1.9.2609) compiles the HLSL shaders to DXIL for D3D12 and SPIR-V for Vulkan.
 - [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers), [volk](https://github.com/zeux/volk) (vulkan-sdk-1.4.363.0) and [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (v3.5.0) for Vulkan.

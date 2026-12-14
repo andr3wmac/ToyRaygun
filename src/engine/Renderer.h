@@ -66,10 +66,6 @@ namespace toyraygun
             // The scene's light, from the last loadScene().
             AreaLight m_light;
 
-            // Fills in the shader uniforms for the current frame (camera, light, frame index), the same
-            // for every backend. Backends copy the result into their own GPU buffers.
-            void fillUniforms(Uniforms& uniforms);
-
             // Backends create their GPU copy of the scene here: buffers and acceleration structures.
             // Only read the data during the call, it isn't kept alive afterwards.
             virtual void uploadScene(const SceneRenderData* scene);
@@ -92,6 +88,10 @@ namespace toyraygun
             // Backends call the base version at the start of each frame they actually render, before
             // filling uniforms. It sets the frame index and sample count.
             virtual void renderFrame();
+
+            // Fills in the shader uniforms for the current frame (camera, light, frame index), the same
+            // for every backend. Backends copy the result into their own GPU buffers.
+            void fillUniforms(Uniforms& uniforms);
 
             // Discards the accumulated image: the next rendered frame starts a new running average.
             // Called automatically when the camera changes.

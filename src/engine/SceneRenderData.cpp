@@ -19,11 +19,34 @@ static bx::Vec3 transformDirection(const float* mtx, bx::Vec3 direction)
     return bx::mulXyz0(direction, mtx);
 }
 
-// Appends a mesh transformed into world space. Vertices aren't shared between triangles: each
-// triangle gets its own three so it can carry a flat face normal.
-static bool appendMesh(SceneRenderData& data, const Mesh& mesh, const float* mtx, bx::Vec3 color, uint32_t materialID)
+// Transforms a surface normal. Unlike other directions these need the inverse transpose of the matrix
+// to stay perpendicular to the surface under non-uniform scale. The cofactor matrix used here is the
+// same up to a factor, the determinant, whose sign matters when the transform mirrors.
+static bx::Vec3 transformNormal(const float* mtx, bx::Vec3 normal)
 {
-    const size_t indexCount = mesh.indices.size() - (mesh.indices.size() % 3);
+    const bx::Vec3 row0(mtx[0], mtx[1], mtx[2]);
+    const bx::Vec3 row1(mtx[4], mtx[5], mtx[6]);
+    const bx::Vec3 row2(mtx[8], mtx[9], mtx[10]);
+    const bx::Vec3 cofactor0 = bx::cross(row1, row2);
+    const bx::Vec3 cofactor1 = bx::cross(row2, row0);
+    const bx::Vec3 cofactor2 = bx::cross(row0, row1);
+
+    const bx::Vec3 result = bx::add(bx::add(bx::mul(cofactor0, normal.x), bx::mul(cofactor1, normal.y)), bx::mul(cofactor2, normal.z));
+    const float determinant = bx::dot(row0, cofactor0);
+    return bx::normalize(determinant < 0.0f ? bx::neg(result) : result);
+}
+
+// Appends a range of a mesh's triangles transformed into world space. Vertices aren't shared between
+// triangles: each triangle gets its own three so it can carry a flat face normal and its own color.
+static bool appendTriangles(SceneRenderData& data, const Mesh& mesh, size_t firstIndex, size_t indexCount, const float* mtx, bx::Vec3 color, uint32_t materialID)
+{
+    indexCount -= indexCount % 3;
+    if (firstIndex > mesh.indices.size() || indexCount > mesh.indices.size() - firstIndex)
+    {
+        std::cerr << "Mesh '" << mesh.name << "' has an out of range submesh." << std::endl;
+        return false;
+    }
+
     constexpr uint64_t maxVertexCount = uint64_t{std::numeric_limits<uint32_t>::max()} + 1;
     if (indexCount > maxVertexCount || data.m_vertexBuffer.size() > maxVertexCount - indexCount)
     {
@@ -31,7 +54,7 @@ static bool appendMesh(SceneRenderData& data, const Mesh& mesh, const float* mtx
         return false;
     }
 
-    for (size_t i = 0; i < indexCount; i += 3)
+    for (size_t i = firstIndex; i < firstIndex + indexCount; i += 3)
     {
         const uint32_t idx[] = { mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2] };
         if (idx[0] >= mesh.positions.size() || idx[1] >= mesh.positions.size() || idx[2] >= mesh.positions.size())
@@ -40,14 +63,19 @@ static bool appendMesh(SceneRenderData& data, const Mesh& mesh, const float* mtx
             return false;
         }
 
-        const bx::Vec3 normal = bx::calcNormal(mesh.positions[idx[0]], mesh.positions[idx[1]], mesh.positions[idx[2]]);
-        const bx::Vec3 worldNormal = bx::normalize(transformDirection(mtx, normal));
+        const bx::Vec3 faceNormal = bx::calcNormal(mesh.positions[idx[0]], mesh.positions[idx[1]], mesh.positions[idx[2]]);
 
         for (int j = 0; j < 3; ++j)
         {
+            bx::Vec3 normal = faceNormal;
+            if (idx[j] < mesh.normals.size() && bx::dot(mesh.normals[idx[j]], mesh.normals[idx[j]]) > 0.0f)
+            {
+                normal = mesh.normals[idx[j]];
+            }
+
             data.m_vertexBuffer.push_back(transformPoint(mtx, mesh.positions[idx[j]]));
             data.m_indexBuffer.push_back(static_cast<uint32_t>(data.m_vertexBuffer.size() - 1));
-            data.m_normalBuffer.push_back(worldNormal);
+            data.m_normalBuffer.push_back(transformNormal(mtx, normal));
             data.m_colorBuffer.push_back(color);
         }
 
@@ -73,7 +101,7 @@ bool SceneRenderData::build(const Scene& scene)
 
     for (const SceneObject& object : scene.objects)
     {
-        if (object.mesh >= scene.meshes.size() || object.material >= scene.materials.size())
+        if (object.mesh >= scene.meshes.size() || (object.material >= 0 && (size_t)object.material >= scene.materials.size()))
         {
             std::cerr << "Object '" << object.name << "' references a missing mesh or material, skipping it." << std::endl;
             continue;
@@ -81,9 +109,23 @@ bool SceneRenderData::build(const Scene& scene)
 
         float mtx[16];
         object.transform.toMatrix(mtx);
-        if (!appendMesh(*this, scene.meshes[object.mesh], mtx, scene.materials[object.material].albedo, MATERIAL_DEFAULT))
+
+        const Mesh& mesh = scene.meshes[object.mesh];
+        for (const Submesh& submesh : mesh.submeshes)
         {
-            return false;
+            const Material& material = scene.resolveMaterial(object, submesh.materialSlot);
+
+            // The shaders can't render light from these, and as plain surfaces they'd block the scene's light.
+            if (material.isEmissive())
+            {
+                std::cout << "Skipping emissive material '" << material.name << "' of '" << object.name << "', only the scene's area light is supported." << std::endl;
+                continue;
+            }
+
+            if (!appendTriangles(*this, mesh, submesh.firstIndex, submesh.indexCount, mtx, material.albedo, MATERIAL_DEFAULT))
+            {
+                return false;
+            }
         }
     }
 
@@ -112,7 +154,7 @@ bool SceneRenderData::build(const Scene& scene)
             bx::Vec3(-0.5f, 0.0f,  0.5f),
         };
         quad.indices = { 0, 2, 1, 0, 3, 2 };
-        if (!appendMesh(*this, quad, mtx, light.color, MATERIAL_EMISSIVE))
+        if (!appendTriangles(*this, quad, 0, quad.indices.size(), mtx, light.color, MATERIAL_EMISSIVE))
         {
             return false;
         }

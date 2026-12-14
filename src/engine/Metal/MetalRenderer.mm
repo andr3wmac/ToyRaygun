@@ -420,26 +420,11 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
 
     toyraygun::Uniforms *uniforms = (toyraygun::Uniforms *)((char *)_uniformBuffer.contents + _uniformBufferOffset);
     
-    float viewProjMtx[16];
-    _parent->getViewProjMtx(viewProjMtx);
-    
-    float invViewProjMtx[16];
-    bx::mtxInverse(invViewProjMtx, viewProjMtx);
-    
-    uniforms->camera.position.set(_parent->getCameraPosition());
-    uniforms->camera.invViewProjMtx.set(invViewProjMtx);
-    
-    uniforms->light.position.set(bx::Vec3(0.0f, 1.98f, 0.0f));
-    uniforms->light.forward.set(bx::Vec3(0.0f, -1.0f, 0.0f));
-    uniforms->light.right.set(bx::Vec3(0.25f, 0.0f, 0.0f));
-    uniforms->light.up.set(bx::Vec3(0.0f, 0.0f, 0.25f));
-    uniforms->light.color.set(bx::Vec3(1.0f, 1.0f, 1.0f));
-    
+    _parent->fillUniforms(*uniforms);
+
+    // The render targets follow the drawable's size.
     uniforms->width = (unsigned int)_size.width;
     uniforms->height = (unsigned int)_size.height;
-    // Shared with the other backends: Renderer::renderFrame() advances them and camera changes reset the sample count.
-    uniforms->frameIndex = (unsigned int)_parent->getFrameIndex();
-    uniforms->sampleCount = (unsigned int)_parent->getSampleCount();
     
 #if !TARGET_OS_IPHONE
     [_uniformBuffer didModifyRange:NSMakeRange(_uniformBufferOffset, alignedUniformsSize)];

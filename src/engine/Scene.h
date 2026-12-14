@@ -29,26 +29,64 @@ namespace toyraygun
         void toMatrix(float* mtxOut) const;
     };
 
-    // Triangle geometry in the mesh's local space. Meshes are shared: any number of objects can use one.
-    struct Mesh
-    {
-        std::string name;
-        std::vector<bx::Vec3> positions;
-        std::vector<uint32_t> indices;
-    };
-
     struct Material
     {
         std::string name;
         bx::Vec3 albedo = bx::Vec3(0.8f, 0.8f, 0.8f);
+
+        // Imported from mesh files, but not rendered yet: the shaders only support light from the
+        // scene's area light. Surfaces with an emissive material are left out of the render.
+        bx::Vec3 emission = bx::Vec3(0.0f, 0.0f, 0.0f);
+
+        bool isEmissive() const { return emission.x > 0.0f || emission.y > 0.0f || emission.z > 0.0f; }
+    };
+
+    // The part of a mesh that uses one material: a range of the mesh's indices and the material slot
+    // (index into Mesh::materials) it's drawn with.
+    struct Submesh
+    {
+        uint32_t firstIndex = 0;
+        uint32_t indexCount = 0;
+        uint32_t materialSlot = 0;
+    };
+
+    // Triangle geometry in the mesh's local space. Meshes are shared: any number of objects can use one.
+    struct Mesh
+    {
+        std::string name; // The file's path, or "builtin:..."
+        std::vector<bx::Vec3> positions;
+
+        // Per vertex. Empty, or zero for a vertex, means there's none and the face normal is used.
+        std::vector<bx::Vec3> normals;
+
+        std::vector<uint32_t> indices;
+        std::vector<Submesh> submeshes;
+
+        // The mesh's own materials, one per slot. Objects can replace them.
+        std::vector<Material> materials;
+
+        // Returns the material slot with this name, -1 if there's none.
+        int findMaterialSlot(const std::string& slotName) const;
+    };
+
+    // Replaces one of a mesh's material slots with a scene material.
+    struct MaterialOverride
+    {
+        uint32_t slot = 0;     // Index into Mesh::materials.
+        uint32_t material = 0; // Index into Scene::materials.
     };
 
     struct SceneObject
     {
         std::string name;
         uint32_t mesh = 0;
-        uint32_t material = 0;
         Transform transform;
+
+        // Index into Scene::materials, used for the whole mesh. -1 uses the mesh's own materials.
+        int material = -1;
+
+        // Replacements for single slots, these take priority over material.
+        std::vector<MaterialOverride> materialOverrides;
     };
 
     // An area light: a 1x1 quad in the XZ plane, centered on the origin and emitting along +Y,
@@ -91,13 +129,20 @@ namespace toyraygun
             // Returns the mesh index, adding the mesh the first time it's asked for.
             uint32_t getBuiltinMesh(BuiltinMesh type);
 
+            // Returns the index of the mesh loaded from this file, loading it the first time it's asked
+            // for. Only .obj is supported. Returns -1 and sets errorOut on failure.
+            int loadMesh(const std::string& path, std::string& errorOut);
+
             uint32_t addMaterial(const std::string& name, bx::Vec3 albedo);
-            uint32_t addObject(const std::string& name, uint32_t mesh, uint32_t material, const Transform& transform);
+            uint32_t addObject(const std::string& name, uint32_t mesh, int material, const Transform& transform);
             uint32_t addAreaLight(const std::string& name, bx::Vec3 color, const Transform& transform);
 
             // Lookup by name, returns -1 if there's none.
             int findMesh(const std::string& name) const;
             int findMaterial(const std::string& name) const;
+
+            // The material an object's slot ends up with after its overrides.
+            const Material& resolveMaterial(const SceneObject& object, uint32_t slot) const;
     };
 }
 

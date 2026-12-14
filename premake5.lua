@@ -53,6 +53,7 @@ project "ToyRaygun"
     addExternalIncludeDirs {
         path.join(LIB_DIR, "bx/include/"),
         path.join(LIB_DIR, "nlohmann_json/include/"),
+        path.join(LIB_DIR, "tinyobjloader/include/"),
         path.join(IMGUI_DIR, "include"),
         path.join(IMGUI_DIR, "backends")
     }
@@ -230,5 +231,6 @@ project "ToyRaygun"
     postbuildcommands {
         "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "shaders")) .. "\" \"%{cfg.buildtarget.directory}\"",
         "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "textures")) .. "\" \"%{cfg.buildtarget.directory}\"",
-        "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "scenes")) .. "\" \"%{cfg.buildtarget.directory}\""
+        "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "scenes")) .. "\" \"%{cfg.buildtarget.directory}\"",
+        "{COPYDIR} \"" .. path.getabsolute(path.join(RUNTIME_DIR, "meshes")) .. "\" \"%{cfg.buildtarget.directory}\""
     }

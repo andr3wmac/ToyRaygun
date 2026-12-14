@@ -4,10 +4,12 @@
  */
 
 #include "Scene.h"
+#include "ObjLoader.h"
 using namespace toyraygun;
 
 #include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
@@ -22,6 +24,30 @@ void Transform::toMatrix(float* mtxOut) const
         scale.x, scale.y, scale.z,
         bx::toRad(rotation.x), bx::toRad(rotation.y), bx::toRad(rotation.z),
         position.x, position.y, position.z);
+}
+
+int Mesh::findMaterialSlot(const std::string& slotName) const
+{
+    for (size_t i = 0; i < materials.size(); ++i)
+    {
+        if (materials[i].name == slotName)
+        {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+// One submesh and a default material covering the whole mesh.
+static void setSingleMaterial(Mesh& mesh)
+{
+    Submesh submesh;
+    submesh.indexCount = (uint32_t)mesh.indices.size();
+    mesh.submeshes = { submesh };
+
+    Material material;
+    material.name = "Default";
+    mesh.materials = { material };
 }
 
 static Mesh createCubeMesh()
@@ -46,6 +72,7 @@ static Mesh createCubeMesh()
         0, 2, 3,   0, 3, 1,  // -Z
         4, 5, 7,   4, 7, 6,  // +Z
     };
+    setSingleMaterial(mesh);
     return mesh;
 }
 
@@ -63,6 +90,7 @@ static Mesh createPlaneMesh()
         0, 2, 1,
         0, 3, 2,
     };
+    setSingleMaterial(mesh);
     return mesh;
 }
 
@@ -79,6 +107,35 @@ uint32_t Scene::getBuiltinMesh(BuiltinMesh type)
     return (uint32_t)(meshes.size() - 1);
 }
 
+int Scene::loadMesh(const std::string& path, std::string& errorOut)
+{
+    const int existing = findMesh(path);
+    if (existing >= 0)
+    {
+        return existing;
+    }
+
+    std::string extension = path.size() >= 4 ? path.substr(path.size() - 4) : std::string();
+    for (char& c : extension)
+    {
+        c = (char)std::tolower((unsigned char)c);
+    }
+    if (extension != ".obj")
+    {
+        errorOut = "unsupported mesh type (use a .obj file, builtin:cube or builtin:plane)";
+        return -1;
+    }
+
+    Mesh mesh;
+    if (!loadObjMesh(path, mesh, errorOut))
+    {
+        return -1;
+    }
+
+    meshes.push_back(std::move(mesh));
+    return (int)(meshes.size() - 1);
+}
+
 uint32_t Scene::addMaterial(const std::string& name, bx::Vec3 albedo)
 {
     Material material;
@@ -88,7 +145,7 @@ uint32_t Scene::addMaterial(const std::string& name, bx::Vec3 albedo)
     return (uint32_t)(materials.size() - 1);
 }
 
-uint32_t Scene::addObject(const std::string& name, uint32_t mesh, uint32_t material, const Transform& transform)
+uint32_t Scene::addObject(const std::string& name, uint32_t mesh, int material, const Transform& transform)
 {
     SceneObject object;
     object.name = name;
@@ -131,6 +188,18 @@ int Scene::findMaterial(const std::string& name) const
         }
     }
     return -1;
+}
+
+const Material& Scene::resolveMaterial(const SceneObject& object, uint32_t slot) const
+{
+    for (const MaterialOverride& materialOverride : object.materialOverrides)
+    {
+        if (materialOverride.slot == slot)
+        {
+            return materials[materialOverride.material];
+        }
+    }
+    return (object.material >= 0) ? materials[(size_t)object.material] : meshes[object.mesh].materials[slot];
 }
 
 void Scene::clear()
@@ -234,6 +303,17 @@ namespace
         return transform;
     }
 
+    uint32_t readMaterialReference(const Scene& scene, const json& value, const std::string& where)
+    {
+        const std::string name = readString(value, where);
+        const int material = scene.findMaterial(name);
+        if (material < 0)
+        {
+            throw loadError(where, "unknown material \"" + name + "\"");
+        }
+        return (uint32_t)material;
+    }
+
     void loadScene(Scene& scene, const json& root)
     {
         requireObject(root, "scene");
@@ -276,7 +356,7 @@ namespace
             const std::string where = "objects[" + std::to_string(i) + "]";
             const json& object = objects[i];
             requireObject(object, where);
-            warnUnknownKeys(object, { "name", "mesh", "material", "position", "rotation", "scale" }, where);
+            warnUnknownKeys(object, { "name", "mesh", "material", "materials", "position", "rotation", "scale" }, where);
 
             const std::string name = readString(requireField(object, "name", where), where + ".name");
 
@@ -292,17 +372,47 @@ namespace
             }
             else
             {
-                throw loadError(where + ".mesh", "unknown mesh \"" + meshName + "\" (only builtin:cube and builtin:plane are supported)");
+                std::string error;
+                const int loaded = scene.loadMesh(meshName, error);
+                if (loaded < 0)
+                {
+                    throw loadError(where + ".mesh", "can't load \"" + meshName + "\": " + error);
+                }
+                mesh = (uint32_t)loaded;
             }
 
-            const std::string materialName = readString(requireField(object, "material", where), where + ".material");
-            const int material = scene.findMaterial(materialName);
-            if (material < 0)
+            // "material" replaces every material of the mesh, "materials" single ones by name. Without
+            // either, the mesh's own materials are used.
+            int material = -1;
+            auto materialField = object.find("material");
+            if (materialField != object.end())
             {
-                throw loadError(where + ".material", "unknown material \"" + materialName + "\"");
+                material = (int)readMaterialReference(scene, *materialField, where + ".material");
             }
 
-            scene.addObject(name, mesh, (uint32_t)material, readTransform(object, where));
+            std::vector<MaterialOverride> overrides;
+            auto overridesField = object.find("materials");
+            if (overridesField != object.end())
+            {
+                const std::string overridesWhere = where + ".materials";
+                requireObject(*overridesField, overridesWhere);
+                for (auto it = overridesField->begin(); it != overridesField->end(); ++it)
+                {
+                    const int slot = scene.meshes[mesh].findMaterialSlot(it.key());
+                    if (slot < 0)
+                    {
+                        throw loadError(overridesWhere, "\"" + meshName + "\" has no material \"" + it.key() + "\"");
+                    }
+
+                    MaterialOverride materialOverride;
+                    materialOverride.slot = (uint32_t)slot;
+                    materialOverride.material = readMaterialReference(scene, it.value(), overridesWhere + "." + it.key());
+                    overrides.push_back(materialOverride);
+                }
+            }
+
+            const uint32_t index = scene.addObject(name, mesh, material, readTransform(object, where));
+            scene.objects[index].materialOverrides = std::move(overrides);
         }
 
         const json& lights = readArray(root, "lights");
