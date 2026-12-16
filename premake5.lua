@@ -100,6 +100,26 @@ project "ToyRaygun"
             path.join(SRC_DIR, "engine/DXC/**.h")
         }
 
+    -- Software raytracing, used by the D3D12 and Vulkan backends: a BVH built on the CPU by TinyBVH
+    -- (vendored in lib/, header only) and traced in HLSL compute shaders.
+    filter "system:windows or linux"
+        addExternalIncludeDirs {
+            path.join(LIB_DIR, "tinybvh/include/")
+        }
+
+        files {
+            path.join(SRC_DIR, "engine/SoftwareRT/**.cpp"),
+            path.join(SRC_DIR, "engine/SoftwareRT/**.h")
+        }
+
+    -- TinyBVH's SIMD builders need AVX2 and FMA (any x86-64 CPU since 2013-2015). Only the file
+    -- that compiles TinyBVH targets them, the rest of the program keeps the default instruction set.
+    filter { "system:windows", "files:**/SoftwareRT/CWBVH.cpp" }
+        buildoptions { "/arch:AVX2" }
+
+    filter { "system:linux", "files:**/SoftwareRT/CWBVH.cpp" }
+        buildoptions { "-mavx2", "-mfma" }
+
     -- Vulkan: headers, volk (function loader) and VMA (memory allocator) are vendored in lib/.
     -- Vulkan functions are loaded at runtime by volk, so nothing links against the Vulkan loader.
     -- ImGui's Vulkan backend uses volk's function pointers too (IMGUI_IMPL_VULKAN_USE_VOLK).

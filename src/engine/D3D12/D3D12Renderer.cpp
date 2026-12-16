@@ -10,6 +10,7 @@
 #include "D3D12Renderer.h"
 #include "D3D12Utilities.h"
 #include "engine/Engine.h"
+#include "engine/SoftwareRT/CWBVH.h"
 #include "engine/Texture.h"
 
 #include <bx/math.h>
@@ -25,6 +26,7 @@ const wchar_t* D3D12Renderer::kPrimaryHitGroupName = L"PrimaryHitGroup";
 const wchar_t* D3D12Renderer::kShadowHitGroupName = L"ShadowHitGroup";
 
 D3D12Renderer::D3D12Renderer() :
+    m_wavefrontDescriptorIndices{ UINT_MAX, UINT_MAX, UINT_MAX },
     m_captureFootprint{},
     m_captureRecorded(false),
     m_imguiSrvDescriptorSize(0)
@@ -134,6 +136,11 @@ void D3D12Renderer::uploadScene(const toyraygun::SceneRenderData* scene)
         // Build raytracing acceleration structures from the generated geometry.
         buildAccelerationStructures();
     }
+    else
+    {
+        // Software raytracing traces against a BVH built on the CPU instead.
+        buildSoftwareBVH(scene);
+    }
 
     // Create constant buffers for the geometry and the scene.
     createConstantBuffers();
@@ -148,6 +155,10 @@ void D3D12Renderer::uploadScene(const toyraygun::SceneRenderData* scene)
     createWindowSizeDependentResources();
 
     // Create Pipelines
+    if (!hardwareRaytracing)
+    {
+        createWavefrontPipelines();
+    }
     createAccumulatePipeline();
     createPostProcessingPipeline();
 }
@@ -254,15 +265,15 @@ void D3D12Renderer::createDescriptorHeap()
     auto device = m_device->GetD3DDevice();
 
     D3D12_DESCRIPTOR_HEAP_DESC descriptorHeapDesc = {};
-    // Allocate a heap for 4 descriptors:
-    // 0 - raytracing output texture SRV
-    // 1 - index buffer
-    // 2 - vertex buffer 
-    // 3 - material id buffer
-    // 4 - random texture
-    // 5 - accumulate texture
-    // 6 - post processing texture
-    descriptorHeapDesc.NumDescriptors = 12; 
+    // Allocated in order of creation:
+    // - index, vertex and material ID buffer SRVs
+    // - software raytracing only: CWBVH node and triangle buffer SRVs
+    // - random texture UAV
+    // - raytracing output, accumulate and post processing texture UAVs and SRVs
+    // - software raytracing only: wavefront path, hit and shadow ray buffer UAVs
+    // - fullscreen triangle vertex buffer SRV
+    // That's 16 at most. Window size dependent resources reuse their descriptors when they're recreated.
+    descriptorHeapDesc.NumDescriptors = 16;
     descriptorHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     descriptorHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     descriptorHeapDesc.NodeMask = 0;
@@ -491,6 +502,10 @@ void D3D12Renderer::createWindowSizeDependentResources()
 {
     createRandomTexture();
     createOutputTextures();
+    if (m_raytracingMode == toyraygun::RaytracingMode::Software)
+    {
+        createWavefrontBuffers();
+    }
     updateUniforms();
 }
 
@@ -501,6 +516,9 @@ void D3D12Renderer::releaseWindowSizeDependentResources()
     m_accumulateOutput.resource.Reset();
     m_postProcessingOutput.resource.Reset();
     m_randomTexture.resource.Reset();
+    m_wavefrontPaths.resource.Reset();
+    m_wavefrontHits.resource.Reset();
+    m_wavefrontShadowRays.resource.Reset();
     m_captureReadback.Reset();
     m_captureRecorded = false;
 }
@@ -529,6 +547,14 @@ void D3D12Renderer::releaseDeviceDependentResources()
 
     m_bottomLevelAccelerationStructure.Reset();
     m_topLevelAccelerationStructure.Reset();
+
+    m_cwbvhNodes.resource.Reset();
+    m_cwbvhTriangles.resource.Reset();
+    m_softwareRaytracingRootSignature.Reset();
+    for (ComPtr<ID3D12PipelineState>& stateObject : m_wavefrontStateObjects)
+    {
+        stateObject.Reset();
+    }
 
     m_randomTexture.Reset();
     m_raytracingOutput.Reset();
@@ -580,11 +606,13 @@ void D3D12Renderer::renderFrame()
 
     updateUniforms();
 
-    // Software raytracing isn't implemented yet. Nothing writes the raytracing output, so it
-    // stays at its initial zero (committed resources start zeroed) and the image is black.
     if (m_raytracingMode == toyraygun::RaytracingMode::Hardware)
     {
         performRaytracing();
+    }
+    else
+    {
+        performSoftwareRaytracing();
     }
     performAccumulate();
     performPostProcessing();
@@ -975,6 +1003,173 @@ void D3D12Renderer::performRaytracing()
 
     m_dxrCommandList->SetPipelineState1(m_dxrStateObject.Get());
     m_dxrCommandList->DispatchRays(&dispatchDesc);
+}
+
+// Uploads data that's written once and then only read by shaders into a default heap buffer, which
+// is GPU local unlike the upload heap the scene buffers live in. That matters for the BVH, which
+// traversal reads over and over. Blocks until the copy is done.
+void D3D12Renderer::createDefaultBufferFromData(D3D12Buffer& buffer, const void* data, UINT64 size, const wchar_t* name)
+{
+    auto device = m_device->GetD3DDevice();
+    auto commandList = m_device->GetCommandList();
+    auto commandAllocator = m_device->GetCommandAllocator();
+
+    // Buffers are always created in the COMMON state, and promoted to COPY_DEST by the copy.
+    const auto defaultHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+    const auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(size);
+    ThrowIfFailed(device->CreateCommittedResource(
+        &defaultHeapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON,
+        nullptr, IID_PPV_ARGS(&buffer.resource)));
+    buffer.resource->SetName(name);
+
+    ComPtr<ID3D12Resource> uploadBuffer;
+    AllocateUploadBuffer(device, const_cast<void*>(data), size, &uploadBuffer);
+
+    // The GPU is idle here, nothing else is being recorded.
+    ThrowIfFailed(commandAllocator->Reset());
+    ThrowIfFailed(commandList->Reset(commandAllocator, nullptr));
+
+    commandList->CopyBufferRegion(buffer.resource.Get(), 0, uploadBuffer.Get(), 0, size);
+    const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(buffer.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    commandList->ResourceBarrier(1, &barrier);
+
+    m_device->ExecuteCommandList();
+    // Keep the upload buffer alive until the copy has finished.
+    m_device->WaitForGpu();
+}
+
+// Builds the CWBVH on the CPU and uploads it. Read only by the software raytracing pass.
+void D3D12Renderer::buildSoftwareBVH(const toyraygun::SceneRenderData* scene)
+{
+    toyraygun::CWBVH bvh;
+    ThrowIfFalse(bvh.build(*scene), "Failed to build the software raytracing BVH.\n");
+
+    const UINT elementSize = sizeof(toyraygun::CWBVH::Float4);
+    createDefaultBufferFromData(m_cwbvhNodes, bvh.nodes.data(), bvh.nodes.size() * elementSize, L"CWBVHNodes");
+    createDefaultBufferFromData(m_cwbvhTriangles, bvh.triangles.data(), bvh.triangles.size() * elementSize, L"CWBVHTriangles");
+
+    createBufferSRV(&m_cwbvhNodes, bvh.nodes.size(), elementSize);
+    createBufferSRV(&m_cwbvhTriangles, bvh.triangles.size(), elementSize);
+}
+
+// The per path buffers, one element per pixel. They're GPU local and only ever accessed by the
+// kernels, without initial contents: generate writes every path, shade every shadow ray, and shade
+// only reads the hits that extend just wrote.
+void D3D12Renderer::createWavefrontBuffers()
+{
+    auto device = m_device->GetD3DDevice();
+    const UINT pathCount = (UINT)m_width * (UINT)m_height;
+
+    struct WavefrontBuffer
+    {
+        D3D12Buffer& buffer;
+        UINT stride;
+        const wchar_t* name;
+    };
+    const WavefrontBuffer buffers[] =
+    {
+        { m_wavefrontPaths, toyraygun::kWavefrontPathStride, L"WavefrontPaths" },
+        { m_wavefrontHits, toyraygun::kWavefrontHitStride, L"WavefrontHits" },
+        { m_wavefrontShadowRays, toyraygun::kWavefrontShadowRayStride, L"WavefrontShadowRays" },
+    };
+    static_assert(ARRAYSIZE(buffers) == ARRAYSIZE(m_wavefrontDescriptorIndices), "One descriptor per buffer.");
+
+    for (UINT i = 0; i < ARRAYSIZE(buffers); ++i)
+    {
+        // Buffers are created in the COMMON state, and promoted to UNORDERED_ACCESS when used.
+        AllocateUAVBuffer(device, (UINT64)pathCount * buffers[i].stride, &buffers[i].buffer.resource, D3D12_RESOURCE_STATE_COMMON, buffers[i].name);
+
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+        uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        uavDesc.Format = DXGI_FORMAT_UNKNOWN;
+        uavDesc.Buffer.NumElements = pathCount;
+        uavDesc.Buffer.StructureByteStride = buffers[i].stride;
+
+        m_wavefrontDescriptorIndices[i] = allocateDescriptor(&buffers[i].buffer.cpuDescriptorHandle, m_wavefrontDescriptorIndices[i]);
+        device->CreateUnorderedAccessView(buffers[i].buffer.resource.Get(), nullptr, &uavDesc, buffers[i].buffer.cpuDescriptorHandle);
+        buffers[i].buffer.gpuDescriptorHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(m_descriptorHeap->GetGPUDescriptorHandleForHeapStart(), m_wavefrontDescriptorIndices[i], m_descriptorSize);
+    }
+}
+
+void D3D12Renderer::createWavefrontPipelines()
+{
+    auto device = m_device->GetD3DDevice();
+
+    // One root signature for all kernels, matching the registers in SoftwareRaytracing/Common.hlsl.
+    {
+        CD3DX12_DESCRIPTOR_RANGE ranges[10];
+        ranges[0].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0);  // RenderTarget
+        ranges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1);  // RandomTexture
+        ranges[2].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);  // Indices
+        ranges[3].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1);  // Vertices
+        ranges[4].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2);  // MaterialIDs
+        ranges[5].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3);  // CWBVHNodes
+        ranges[6].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4);  // CWBVHTriangles
+        ranges[7].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2);  // Paths
+        ranges[8].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3);  // Hits
+        ranges[9].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 4);  // ShadowRays
+
+        CD3DX12_ROOT_PARAMETER rootParameters[11];
+        for (UINT i = 0; i < ARRAYSIZE(ranges); ++i)
+        {
+            rootParameters[i].InitAsDescriptorTable(1, &ranges[i]);
+        }
+        rootParameters[10].InitAsConstantBufferView(0);         // uniforms
+
+        CD3DX12_ROOT_SIGNATURE_DESC rootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters);
+        serializeAndCreateRootSignature(rootSignatureDesc, &m_softwareRaytracingRootSignature);
+    }
+
+    for (int i = 0; i < (int)toyraygun::WavefrontKernel::Count; ++i)
+    {
+        Shader* shader = getShader(toyraygun::getWavefrontKernelInfo((toyraygun::WavefrontKernel)i).shaderName);
+
+        D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc = {};
+        psoDesc.pRootSignature = m_softwareRaytracingRootSignature.Get();
+        psoDesc.CS = CD3DX12_SHADER_BYTECODE(shader->getBufferPointer(), shader->getBufferSize());
+
+        ThrowIfFailed(device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&m_wavefrontStateObjects[i])));
+        NAME_D3D12_OBJECT_INDEXED(m_wavefrontStateObjects, i);
+    }
+}
+
+void D3D12Renderer::performSoftwareRaytracing()
+{
+    auto commandList = m_device->GetCommandList();
+    auto bufferIndex = m_device->GetCurrentBackBufferIndex();
+
+    // Every kernel has the same root signature and arguments, they stay bound while the pipeline changes.
+    commandList->SetComputeRootSignature(m_softwareRaytracingRootSignature.Get());
+
+    commandList->SetDescriptorHeaps(1, m_descriptorHeap.GetAddressOf());
+    commandList->SetComputeRootDescriptorTable(0, m_raytracingOutput.uavGPUHandle);
+    commandList->SetComputeRootDescriptorTable(1, m_randomTexture.uavGPUHandle);
+    commandList->SetComputeRootDescriptorTable(2, m_indexBuffer.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(3, m_vertexBuffer.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(4, m_materialIDBuffer.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(5, m_cwbvhNodes.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(6, m_cwbvhTriangles.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(7, m_wavefrontPaths.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(8, m_wavefrontHits.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(9, m_wavefrontShadowRays.gpuDescriptorHandle);
+
+    // Copy the updated scene constant buffer to GPU.
+    memcpy(&m_mappedConstantData[bufferIndex].constants, &m_sceneCB[bufferIndex], sizeof(m_sceneCB[bufferIndex]));
+    auto cbGpuAddress = m_perFrameConstants->GetGPUVirtualAddress() + bufferIndex * sizeof(m_mappedConstantData[0]);
+    commandList->SetComputeRootConstantBufferView(10, cbGpuAddress);
+
+    const UINT groupCount = toyraygun::getWavefrontGroupCount((uint32_t)m_width, (uint32_t)m_height);
+    for (toyraygun::WavefrontKernel kernel : toyraygun::kWavefrontSchedule)
+    {
+        // Each kernel reads and writes what the one before it wrote: the per path buffers and the
+        // raytracing output. A UAV barrier on all UAVs covers them. Before the first kernel it also
+        // orders the overwrites after the previous frame's accumulate pass, which read the output.
+        const D3D12_RESOURCE_BARRIER barrier = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);
+        commandList->ResourceBarrier(1, &barrier);
+
+        commandList->SetPipelineState(m_wavefrontStateObjects[(int)kernel].Get());
+        commandList->Dispatch(groupCount, 1, 1);
+    }
 }
 
 void D3D12Renderer::createAccumulatePipeline()

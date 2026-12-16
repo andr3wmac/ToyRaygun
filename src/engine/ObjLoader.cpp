@@ -5,6 +5,9 @@
 
 #include "ObjLoader.h"
 
+// tinyobjloader's embedded fast_float doesn't compile as C++20 with MSVC (error C3615), so use its
+// own float parser instead.
+#define TINYOBJLOADER_DISABLE_FAST_FLOAT
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
 

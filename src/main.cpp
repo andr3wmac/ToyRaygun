@@ -8,6 +8,7 @@
 #include "engine/Renderer.h"
 #include "engine/SceneRenderData.h"
 #include "engine/Shader.h"
+#include "engine/SoftwareRT/Wavefront.h"
 using namespace toyraygun;
 
 #include <bx/math.h>
@@ -115,7 +116,7 @@ static Renderer* createRenderer(RaytracingMode raytracingMode, const SceneRender
     }
 
     // The raytracing pipeline's shader is only used in hardware mode, and on Vulkan it can't even
-    // be loaded without the raytracing extensions. Software mode's compute kernels come later.
+    // be loaded without the raytracing extensions. Software mode traces rays in a compute shader.
     std::vector<Shader*> shaders;
     if (renderer->getRaytracingMode() == RaytracingMode::Hardware)
     {
@@ -126,6 +127,14 @@ static Renderer* createRenderer(RaytracingMode raytracingMode, const SceneRender
             { "shadowHit",  ShaderFunctionType::ShadowHit },
             { "shadowMiss", ShaderFunctionType::ShadowMiss },
         }));
+    }
+    else
+    {
+        for (int i = 0; i < (int)WavefrontKernel::Count; ++i)
+        {
+            const WavefrontKernelInfo& kernel = getWavefrontKernelInfo((WavefrontKernel)i);
+            shaders.push_back(loadShader(kernel.shaderName, ShaderType::Compute, { { kernel.entryPoint, ShaderFunctionType::Compute } }));
+        }
     }
     shaders.push_back(loadShader("Accumulate", ShaderType::Compute, { { "accumulate", ShaderFunctionType::Compute } }));
     shaders.push_back(loadShader("PostProcessing", ShaderType::Graphics, {
@@ -237,10 +246,6 @@ static void drawUI(Engine* engine, Renderer* renderer, const FreeCamera& camera,
             ImGui::EndDisabled();
         }
 
-        if (renderer->getRaytracingMode() == RaytracingMode::Software)
-        {
-            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Software raytracing isn't implemented yet.");
-        }
         ImGui::Separator();
 
         const bx::Vec3 position = camera.getPosition();
