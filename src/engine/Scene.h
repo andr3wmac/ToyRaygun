@@ -29,10 +29,19 @@ namespace toyraygun
         void toMatrix(float* mtxOut) const;
     };
 
+    struct TexCoord
+    {
+        float u = 0.0f;
+        float v = 0.0f;
+    };
+
     struct Material
     {
         std::string name;
         bx::Vec3 albedo = bx::Vec3(0.8f, 0.8f, 0.8f);
+
+        // Path of an sRGB image that's multiplied with albedo, relative to the runtime folder. Empty for none.
+        std::string albedoTexture;
 
         // Imported from mesh files, but not rendered yet: the shaders only support light from the
         // scene's area light. Surfaces with an emissive material are left out of the render.
@@ -58,6 +67,9 @@ namespace toyraygun
 
         // Per vertex. Empty, or zero for a vertex, means there's none and the face normal is used.
         std::vector<bx::Vec3> normals;
+
+        // Per vertex, empty if the mesh has none. (0, 0) is the top left corner of the image.
+        std::vector<TexCoord> texCoords;
 
         std::vector<uint32_t> indices;
         std::vector<Submesh> submeshes;

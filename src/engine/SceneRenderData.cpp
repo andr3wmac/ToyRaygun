@@ -4,6 +4,7 @@
  */
 
 #include "SceneRenderData.h"
+#include "Texture.h"
 using namespace toyraygun;
 
 #include <iostream>
@@ -38,7 +39,7 @@ static bx::Vec3 transformNormal(const float* mtx, bx::Vec3 normal)
 
 // Appends a range of a mesh's triangles transformed into world space. Vertices aren't shared between
 // triangles: each triangle gets its own three so it can carry a flat face normal and its own color.
-static bool appendTriangles(SceneRenderData& data, const Mesh& mesh, size_t firstIndex, size_t indexCount, const float* mtx, bx::Vec3 color, uint32_t materialID)
+static bool appendTriangles(SceneRenderData& data, const Mesh& mesh, size_t firstIndex, size_t indexCount, const float* mtx, bx::Vec3 color, uint32_t materialID, uint32_t textureIndex)
 {
     indexCount -= indexCount % 3;
     if (firstIndex > mesh.indices.size() || indexCount > mesh.indices.size() - firstIndex)
@@ -77,9 +78,11 @@ static bool appendTriangles(SceneRenderData& data, const Mesh& mesh, size_t firs
             data.m_indexBuffer.push_back(static_cast<uint32_t>(data.m_vertexBuffer.size() - 1));
             data.m_normalBuffer.push_back(transformNormal(mtx, normal));
             data.m_colorBuffer.push_back(color);
+            data.m_texCoordBuffer.push_back(idx[j] < mesh.texCoords.size() ? mesh.texCoords[idx[j]] : TexCoord());
         }
 
         data.m_materialIDBuffer.push_back(materialID);
+        data.m_textureIndexBuffer.push_back(textureIndex);
     }
 
     return true;
@@ -91,13 +94,58 @@ void SceneRenderData::clear()
     m_indexBuffer.clear();
     m_normalBuffer.clear();
     m_colorBuffer.clear();
+    m_texCoordBuffer.clear();
     m_materialIDBuffer.clear();
+    m_textureIndexBuffer.clear();
+    m_textures.clear();
     m_light = {};
+}
+
+uint32_t SceneRenderData::getTextureIndex(const std::string& path)
+{
+    if (path.empty())
+    {
+        return 0;
+    }
+
+    for (size_t i = 0; i < m_textures.size(); ++i)
+    {
+        if (m_textures[i].path == path)
+        {
+            return (uint32_t)i;
+        }
+    }
+
+    // If loading fails this stays white. It's added either way, so a missing file is only tried once.
+    SceneTexture texture = m_textures[0];
+    texture.path = path;
+
+    Texture image;
+    if (image.loadFile(path, 4))
+    {
+        texture.width = image.getWidth();
+        texture.height = image.getHeight();
+        texture.pixels.assign(image.getBufferPointer(), image.getBufferPointer() + image.getBufferSize());
+        image.destroy();
+    }
+    else
+    {
+        std::cerr << "Warning: failed to load texture " << path << std::endl;
+    }
+
+    m_textures.push_back(std::move(texture));
+    return (uint32_t)(m_textures.size() - 1);
 }
 
 bool SceneRenderData::build(const Scene& scene)
 {
     clear();
+
+    SceneTexture white;
+    white.width = 1;
+    white.height = 1;
+    white.pixels = { 255, 255, 255, 255 };
+    m_textures.push_back(white);
 
     for (const SceneObject& object : scene.objects)
     {
@@ -122,7 +170,7 @@ bool SceneRenderData::build(const Scene& scene)
                 continue;
             }
 
-            if (!appendTriangles(*this, mesh, submesh.firstIndex, submesh.indexCount, mtx, material.albedo, MATERIAL_DEFAULT))
+            if (!appendTriangles(*this, mesh, submesh.firstIndex, submesh.indexCount, mtx, material.albedo, MATERIAL_DEFAULT, getTextureIndex(material.albedoTexture)))
             {
                 return false;
             }
@@ -154,7 +202,7 @@ bool SceneRenderData::build(const Scene& scene)
             bx::Vec3(-0.5f, 0.0f,  0.5f),
         };
         quad.indices = { 0, 2, 1, 0, 3, 2 };
-        if (!appendTriangles(*this, quad, 0, quad.indices.size(), mtx, light.color, MATERIAL_EMISSIVE))
+        if (!appendTriangles(*this, quad, 0, quad.indices.size(), mtx, light.color, MATERIAL_EMISSIVE, 0))
         {
             return false;
         }

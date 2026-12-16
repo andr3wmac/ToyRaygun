@@ -69,6 +69,12 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     id <MTLBuffer> _intersectionBuffer;
     id <MTLBuffer> _uniformBuffer;
     id <MTLBuffer> _triangleMaskBuffer;
+    id <MTLBuffer> _vertexTexCoordBuffer;
+    id <MTLBuffer> _triangleTextureBuffer;
+
+    // The shader reaches the textures through the handle buffer, this keeps them alive.
+    std::vector<id <MTLTexture>> _sceneTextures;
+    id <MTLBuffer> _sceneTextureHandleBuffer;
     
     id <MTLComputePipelineState> _rayPipeline;
     id <MTLComputePipelineState> _shadePipeline;
@@ -120,6 +126,13 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     [_vertexColorBuffer release];
     [_uniformBuffer release];
     [_triangleMaskBuffer release];
+    [_vertexTexCoordBuffer release];
+    [_triangleTextureBuffer release];
+    [_sceneTextureHandleBuffer release];
+    for (id <MTLTexture> texture : _sceneTextures)
+    {
+        [texture release];
+    }
     [self releaseSizeDependentResources];
     [_queue release];
     [_device release];
@@ -266,11 +279,46 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
         NSLog(@"Failed to create pipeline state, error %@", error);
 }
 
+// Creates the scene's textures and the buffer of handles the shader indexes them through.
+- (void)createSceneTextures:(const toyraygun::SceneRenderData*)scene
+{
+    static_assert(sizeof(MTLResourceID) == 8, "The shader expects an array of 8 byte texture handles.");
+
+    _sceneTextureHandleBuffer = [_device newBufferWithLength:scene->m_textures.size() * sizeof(MTLResourceID) options:MTLResourceStorageModeShared];
+    MTLResourceID* handles = (MTLResourceID*)_sceneTextureHandleBuffer.contents;
+
+    for (size_t i = 0; i < scene->m_textures.size(); ++i)
+    {
+        const toyraygun::SceneTexture& texture = scene->m_textures[i];
+        MTLTextureDescriptor* descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB
+                                                                                              width:texture.width height:texture.height mipmapped:NO];
+        descriptor.usage = MTLTextureUsageShaderRead;
+
+        id<MTLTexture> metalTexture = [_device newTextureWithDescriptor:descriptor];
+        if (!metalTexture)
+        {
+            // Use the white texture, which is always the first.
+            NSLog(@"Failed to create a %d x %d texture for %s", texture.width, texture.height, texture.path.c_str());
+            handles[i] = handles[0];
+            continue;
+        }
+
+        [metalTexture replaceRegion:MTLRegionMake2D(0, 0, texture.width, texture.height)
+                        mipmapLevel:0
+                          withBytes:texture.pixels.data()
+                        bytesPerRow:(NSUInteger)texture.width * 4];
+
+        handles[i] = metalTexture.gpuResourceID;
+        _sceneTextures.push_back(metalTexture);
+    }
+}
+
 - (void)loadScene:(const toyraygun::SceneRenderData*)scene
 {
     _sem = dispatch_semaphore_create(maxFramesInFlight);
     
     [self createPipelines];
+    [self createSceneTextures:scene];
     
     // Uniform buffer contains a few small values which change from frame to frame. We will have up to 3
     // frames in flight at once, so allocate a range of the buffer for each frame. The GPU will read from
@@ -305,13 +353,17 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     _vertexColorBuffer = [_device newBufferWithLength:scene->m_colorBuffer.size() * sizeof(bx::Vec3) options:options];
     _vertexNormalBuffer = [_device newBufferWithLength:scene->m_normalBuffer.size() * sizeof(bx::Vec3) options:options];
     _triangleMaskBuffer = [_device newBufferWithLength:scene->m_materialIDBuffer.size() * sizeof(uint32_t) options:options];
+    _vertexTexCoordBuffer = [_device newBufferWithLength:scene->m_texCoordBuffer.size() * sizeof(TexCoord) options:options];
+    _triangleTextureBuffer = [_device newBufferWithLength:scene->m_textureIndexBuffer.size() * sizeof(uint32_t) options:options];
     
     // Copy vertex data into buffers
     memcpy(_vertexPositionBuffer.contents, &vertices[0], _vertexPositionBuffer.length);
     memcpy(_indexBuffer.contents, &scene->m_indexBuffer[0], _indexBuffer.length);
     memcpy(_vertexColorBuffer.contents, &scene->m_colorBuffer[0], _vertexColorBuffer.length);
     memcpy(_vertexNormalBuffer.contents, &scene->m_normalBuffer[0], _vertexNormalBuffer.length);
-    memcpy(_triangleMaskBuffer.contents, &scene->m_materialIDBuffer[0], _triangleMaskBuffer.length);;
+    memcpy(_triangleMaskBuffer.contents, &scene->m_materialIDBuffer[0], _triangleMaskBuffer.length);
+    memcpy(_vertexTexCoordBuffer.contents, &scene->m_texCoordBuffer[0], _vertexTexCoordBuffer.length);
+    memcpy(_triangleTextureBuffer.contents, &scene->m_textureIndexBuffer[0], _triangleTextureBuffer.length);
     
     // Cleanup.
     delete[] vertices;
@@ -324,6 +376,8 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
     [_vertexColorBuffer didModifyRange:NSMakeRange(0, _vertexColorBuffer.length)];
     [_vertexNormalBuffer didModifyRange:NSMakeRange(0, _vertexNormalBuffer.length)];
     [_triangleMaskBuffer didModifyRange:NSMakeRange(0, _triangleMaskBuffer.length)];
+    [_vertexTexCoordBuffer didModifyRange:NSMakeRange(0, _vertexTexCoordBuffer.length)];
+    [_triangleTextureBuffer didModifyRange:NSMakeRange(0, _triangleTextureBuffer.length)];
 #endif
     
     // Create a raytracer for our Metal device
@@ -538,6 +592,13 @@ static const size_t intersectionStride = sizeof(MPSIntersectionDistancePrimitive
         [computeEncoder setBuffer:_vertexNormalBuffer offset:0                    atIndex:5];
         [computeEncoder setBuffer:_triangleMaskBuffer offset:0                    atIndex:6];
         [computeEncoder setBytes:&bounce              length:sizeof(bounce)       atIndex:7];
+        [computeEncoder setBuffer:_vertexTexCoordBuffer  offset:0                 atIndex:8];
+        [computeEncoder setBuffer:_triangleTextureBuffer offset:0                 atIndex:9];
+        [computeEncoder setBuffer:_sceneTextureHandleBuffer offset:0              atIndex:10];
+
+        // Metal can't see which textures the handles refer to, so it has to be told to keep them in
+        // GPU memory for this pass.
+        [computeEncoder useResources:_sceneTextures.data() count:_sceneTextures.size() usage:MTLResourceUsageRead];
         
         [computeEncoder setTexture:_randomTexture    atIndex:0];
         [computeEncoder setTexture:_renderTargets[0] atIndex:1];
@@ -670,6 +731,17 @@ bool MetalRenderer::init()
     const id<MTLDevice> gpu = headless ? MTLCreateSystemDefaultDevice() : swapchain.device;
     if (!gpu)
     {
+        return false;
+    }
+    
+    // Scene textures are bindless, which takes a Metal 3 GPU (Apple silicon and most Macs since 2017).
+    if (![gpu supportsFamily:MTLGPUFamilyMetal3] || gpu.argumentBuffersSupport != MTLArgumentBuffersTier2)
+    {
+        NSLog(@"%@ doesn't support Metal 3, which is required.", gpu.name);
+        if (headless)
+        {
+            [gpu release];
+        }
         return false;
     }
     

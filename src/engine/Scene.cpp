@@ -54,7 +54,8 @@ static Mesh createCubeMesh()
 {
     Mesh mesh;
     mesh.name = kBuiltinCubeName;
-    mesh.positions = {
+
+    const bx::Vec3 corners[] = {
         bx::Vec3(-0.5f, -0.5f, -0.5f),
         bx::Vec3( 0.5f, -0.5f, -0.5f),
         bx::Vec3(-0.5f,  0.5f, -0.5f),
@@ -64,14 +65,29 @@ static Mesh createCubeMesh()
         bx::Vec3(-0.5f,  0.5f,  0.5f),
         bx::Vec3( 0.5f,  0.5f,  0.5f),
     };
-    mesh.indices = {
-        0, 4, 6,   0, 6, 2,  // -X
-        1, 3, 7,   1, 7, 5,  // +X
-        0, 1, 5,   0, 5, 4,  // -Y
-        2, 6, 7,   2, 7, 3,  // +Y
-        0, 2, 3,   0, 3, 1,  // -Z
-        4, 5, 7,   4, 7, 6,  // +Z
+
+    // Each face has its own four vertices, as the faces sharing a corner need different texture
+    // coordinates there. Listed as seen from outside: bottom left, bottom right, top right, top left.
+    const int faces[6][4] = {
+        { 0, 4, 6, 2 }, // -X
+        { 5, 1, 3, 7 }, // +X
+        { 0, 1, 5, 4 }, // -Y
+        { 6, 7, 3, 2 }, // +Y
+        { 1, 0, 2, 3 }, // -Z
+        { 4, 5, 7, 6 }, // +Z
     };
+
+    for (const int (&face)[4] : faces)
+    {
+        const uint32_t first = (uint32_t)mesh.positions.size();
+        for (int corner : face)
+        {
+            mesh.positions.push_back(corners[corner]);
+        }
+        mesh.texCoords.insert(mesh.texCoords.end(), { { 0.0f, 1.0f }, { 1.0f, 1.0f }, { 1.0f, 0.0f }, { 0.0f, 0.0f } });
+        mesh.indices.insert(mesh.indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
+    }
+
     setSingleMaterial(mesh);
     return mesh;
 }
@@ -86,6 +102,7 @@ static Mesh createPlaneMesh()
         bx::Vec3( 0.5f, 0.0f,  0.5f),
         bx::Vec3(-0.5f, 0.0f,  0.5f),
     };
+    mesh.texCoords = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
     mesh.indices = {
         0, 2, 1,
         0, 3, 2,
@@ -340,14 +357,25 @@ namespace
             const std::string where = "materials[" + std::to_string(i) + "]";
             const json& material = materials[i];
             requireObject(material, where);
-            warnUnknownKeys(material, { "name", "albedo" }, where);
+            warnUnknownKeys(material, { "name", "albedo", "albedoTexture" }, where);
 
             const std::string name = readString(requireField(material, "name", where), where + ".name");
             if (scene.findMaterial(name) >= 0)
             {
                 throw loadError(where, "duplicate material name \"" + name + "\"");
             }
-            scene.addMaterial(name, readOptionalVec3(material, "albedo", Material().albedo, where));
+
+            // With a texture the albedo is a tint, so it defaults to white.
+            std::string texture;
+            auto textureField = material.find("albedoTexture");
+            if (textureField != material.end())
+            {
+                texture = readString(*textureField, where + ".albedoTexture");
+            }
+            const bx::Vec3 defaultAlbedo = texture.empty() ? Material().albedo : bx::Vec3(1.0f, 1.0f, 1.0f);
+
+            const uint32_t index = scene.addMaterial(name, readOptionalVec3(material, "albedo", defaultAlbedo, where));
+            scene.materials[index].albedoTexture = texture;
         }
 
         const json& objects = readArray(root, "objects");

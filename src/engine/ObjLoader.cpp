@@ -8,8 +8,46 @@
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
 
+#include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <unordered_map>
+
+namespace
+{
+    // OBJ indexes positions, normals and texture coordinates separately, a mesh vertex is a unique
+    // combination of the three. -1 for an attribute the vertex doesn't have.
+    struct VertexKey
+    {
+        int position;
+        int normal;
+        int texCoord;
+
+        bool operator==(const VertexKey& other) const = default;
+    };
+
+    struct VertexKeyHash
+    {
+        size_t operator()(const VertexKey& key) const
+        {
+            uint64_t hash = (uint32_t)key.position;
+            hash = hash * 0x9E3779B97F4A7C15ull + (uint32_t)key.normal;
+            hash = hash * 0x9E3779B97F4A7C15ull + (uint32_t)key.texCoord;
+            return (size_t)(hash ^ (hash >> 32));
+        }
+    };
+
+    // Texture paths in a .mtl are relative to it, and often written on Windows.
+    std::string resolveTexturePath(const std::string& objPath, std::string texturePath)
+    {
+        if (texturePath.empty())
+        {
+            return texturePath;
+        }
+        std::replace(texturePath.begin(), texturePath.end(), '\\', '/');
+        return (std::filesystem::path(objPath).parent_path() / texturePath).lexically_normal().generic_string();
+    }
+}
 
 namespace toyraygun
 {
@@ -35,6 +73,7 @@ namespace toyraygun
         const std::vector<tinyobj::material_t>& objMaterials = reader.GetMaterials();
         const size_t positionCount = attrib.vertices.size() / 3;
         const size_t normalCount = attrib.normals.size() / 3;
+        const size_t texCoordCount = attrib.texcoords.size() / 2;
 
         Mesh mesh;
         mesh.name = path;
@@ -42,8 +81,7 @@ namespace toyraygun
         // Triangles collected per .mtl material. The last entry is for faces without one.
         std::vector<std::vector<uint32_t>> materialIndices(objMaterials.size() + 1);
 
-        // OBJ indexes positions and normals separately, a mesh vertex is a unique pair of the two.
-        std::unordered_map<uint64_t, uint32_t> vertexLookup;
+        std::unordered_map<VertexKey, uint32_t, VertexKeyHash> vertexLookup;
         vertexLookup.reserve(positionCount);
 
         for (const tinyobj::shape_t& shape : reader.GetShapes())
@@ -65,8 +103,8 @@ namespace toyraygun
                     }
 
                     const bool hasNormal = index.normal_index >= 0 && (size_t)index.normal_index < normalCount;
-                    const uint32_t normalKey = hasNormal ? (uint32_t)index.normal_index + 1 : 0;
-                    const uint64_t key = ((uint64_t)index.vertex_index << 32) | normalKey;
+                    const bool hasTexCoord = index.texcoord_index >= 0 && (size_t)index.texcoord_index < texCoordCount;
+                    const VertexKey key = { index.vertex_index, hasNormal ? index.normal_index : -1, hasTexCoord ? index.texcoord_index : -1 };
 
                     const auto inserted = vertexLookup.try_emplace(key, (uint32_t)mesh.positions.size());
                     if (inserted.second)
@@ -82,6 +120,15 @@ namespace toyraygun
                             normal = bx::Vec3(n[0], n[1], n[2]);
                         }
                         mesh.normals.push_back(normal);
+
+                        // OBJ puts (0, 0) at the image's bottom left, we use the top left.
+                        TexCoord texCoord;
+                        if (hasTexCoord)
+                        {
+                            const tinyobj::real_t* t = &attrib.texcoords[(size_t)index.texcoord_index * 2];
+                            texCoord = { t[0], 1.0f - t[1] };
+                        }
+                        mesh.texCoords.push_back(texCoord);
                     }
                     indices.push_back(inserted.first->second);
                 }
@@ -101,6 +148,7 @@ namespace toyraygun
                 const tinyobj::material_t& objMaterial = objMaterials[i];
                 material.name = objMaterial.name;
                 material.albedo = bx::Vec3(objMaterial.diffuse[0], objMaterial.diffuse[1], objMaterial.diffuse[2]);
+                material.albedoTexture = resolveTexturePath(path, objMaterial.diffuse_texname);
                 material.emission = bx::Vec3(objMaterial.emission[0], objMaterial.emission[1], objMaterial.emission[2]);
             }
 

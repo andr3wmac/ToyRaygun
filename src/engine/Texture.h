@@ -27,7 +27,9 @@ namespace toyraygun
             static bool writePNG(const std::string& path, int width, int height, int channels, const uint8_t* data);
         
             virtual void init(int width, int height, int channels);
-            virtual bool loadFile(std::string path);
+
+            // channels: convert to this many channels, 0 keeps what the file has.
+            virtual bool loadFile(std::string path, int channels = 0);
             virtual void destroy();
 
             virtual uint8_t* getBufferPointer();

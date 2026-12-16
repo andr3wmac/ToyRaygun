@@ -90,6 +90,13 @@ kernel void raygen(uint2 tid [[thread_position_in_grid]],
     }
 }
 
+// Bindless textures: the renderer fills a buffer with texture handles (MTLResourceID), which the
+// shader sees as an array of these with no fixed size.
+struct SceneTexture
+{
+    texture2d<float> texture;
+};
+
 // Interpolates vertex attribute of an arbitrary type across the surface of a triangle
 // given the barycentric coordinates and triangle index in an intersection struct
 template<typename T>
@@ -121,6 +128,9 @@ kernel void primaryHit(uint2 tid [[thread_position_in_grid]],
                         device packed_float3 *vertexNormals,
                         device uint *triangleMasks,
                         constant unsigned int & bounce,
+                        device packed_float2 *vertexTexCoords,
+                        device uint *triangleTextures,
+                        device const SceneTexture *sceneTextures,
                         texture2d<unsigned int> randomTex,
                         texture2d<float, access::write> dstTex)
 {
@@ -154,6 +164,15 @@ kernel void primaryHit(uint2 tid [[thread_position_in_grid]],
 
         // Interpolate the vertex color at the intersection point
         float3 vertexColor = interpolateVertexAttribute(vertexColors, intersection);
+        
+        // Multiply in the triangle's texture, which is plain white for untextured materials. The
+        // sRGB texture format converts to linear color when sampled. Rays have no derivatives to
+        // pick a mip level with, so this samples the full size image and leaves antialiasing to
+        // accumulating jittered frames.
+        constexpr sampler textureSampler(address::repeat, filter::linear);
+        float2 texCoord = interpolateVertexAttribute(vertexTexCoords, intersection);
+        uint textureIndex = triangleTextures[intersection.primitiveIndex];
+        vertexColor *= sceneTextures[textureIndex].texture.sample(textureSampler, texCoord, level(0)).rgb;
         
         // Interpolate the vertex normal at the intersection point
         float3 vertexNormal = interpolateVertexAttribute(vertexNormals, intersection);

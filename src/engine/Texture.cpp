@@ -57,12 +57,18 @@ void Texture::init(int width, int height, int channels)
     m_channels = channels;
 }
 
-bool Texture::loadFile(std::string path)
+bool Texture::loadFile(std::string path, int channels)
 {
-    m_data = stbi_load(path.c_str(), &m_width, &m_height, &m_channels, 0);
+    m_data = stbi_load(path.c_str(), &m_width, &m_height, &m_channels, channels);
     if (m_data == NULL)
     {
         return false;
+    }
+
+    // stb_image reports the file's channel count even when it converts.
+    if (channels != 0)
+    {
+        m_channels = channels;
     }
 
     return true;

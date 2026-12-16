@@ -34,7 +34,7 @@ bool MetalShader::compile(ShaderType type)
     }
     
     MTLCompileOptions* compileOptions = [MTLCompileOptions new];
-    compileOptions.languageVersion = MTLLanguageVersion1_1;
+    compileOptions.languageVersion = MTLLanguageVersion3_0;
     NSError* compileError = nil;
     
     m_compiledLibrary = [device newLibraryWithSource:[NSString stringWithCString:getSourceText().c_str()

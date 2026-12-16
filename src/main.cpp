@@ -19,7 +19,7 @@ using namespace toyraygun;
 #include <utility>
 
 static const int kDefaultHeadlessFrames = 256;
-static const char* kDefaultScenePath = "scenes/cornell_box.json";
+static const char* kDefaultScenePath = "scenes/living_room.json";
 
 // What the renderer is built from. Changing either at runtime destroys the renderer and builds a
 // new one, while the scene and camera carry over.
