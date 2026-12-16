@@ -58,6 +58,7 @@ class D3D12Renderer : public toyraygun::Renderer
             DirectX::XMFLOAT3 position;
             DirectX::XMFLOAT3 normal;
             DirectX::XMFLOAT3 color;
+            DirectX::XMFLOAT2 texCoord;
         };
 
         static const UINT kDefaultSwapChainBuffers = 3;
@@ -93,6 +94,12 @@ class D3D12Renderer : public toyraygun::Renderer
         D3D12Buffer m_indexBuffer;
         D3D12Buffer m_vertexBuffer;
         D3D12Buffer m_materialIDBuffer;
+        D3D12Buffer m_textureIndexBuffer;
+
+        // Bindless textures: their SRVs are next to each other in the descriptor heap, and the
+        // shaders index them as an unbounded array starting at this handle.
+        std::vector<ComPtr<ID3D12Resource>> m_sceneTextures;
+        D3D12_GPU_DESCRIPTOR_HANDLE m_sceneTexturesGPUHandle;
 
         // Acceleration structure
         ComPtr<ID3D12Resource> m_bottomLevelAccelerationStructure;
@@ -188,8 +195,9 @@ class D3D12Renderer : public toyraygun::Renderer
         void createRaytracingInterfaces();
         void serializeAndCreateRootSignature(D3D12_ROOT_SIGNATURE_DESC& desc, ComPtr<ID3D12RootSignature>* rootSig);
         void createLocalRootSignatureSubobjects(CD3DX12_STATE_OBJECT_DESC* raytracingPipeline);
-        void createDescriptorHeap();
+        void createDescriptorHeap(const toyraygun::SceneRenderData* scene);
         void buildGeometry(const toyraygun::SceneRenderData* scene);
+        void createSceneTextures(const toyraygun::SceneRenderData* scene);
         void buildAccelerationStructures();
         void buildShaderTables();
         UINT allocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescriptor, UINT descriptorIndexToUse = UINT_MAX);

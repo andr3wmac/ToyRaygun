@@ -30,6 +30,7 @@ std::vector<std::wstring> VulkanShader::getCompileArguments()
         // calls TraceRay), which the spec only allows if the device enables VK_KHR_ray_query.
         // Add to this list if a shader needs another extension, DXC will report which one.
         L"-fspv-extension=SPV_KHR_ray_tracing",
+        L"-fspv-extension=SPV_EXT_descriptor_indexing", // Bindless textures. Part of Vulkan 1.2, so there's no device extension to enable.
     };
 }
 

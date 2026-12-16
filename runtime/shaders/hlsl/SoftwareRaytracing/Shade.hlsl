@@ -48,8 +48,13 @@ void shade(uint3 id : SV_DispatchThreadID)
                 const Vertex v0 = Vertices[indices.x];
                 const Vertex v1 = Vertices[indices.y];
                 const Vertex v2 = Vertices[indices.z];
-                const float3 vertexNormal = interpolate(v0.normal, v1.normal, v2.normal, barycentrics);
-                const float3 vertexColor = interpolate(v0.color, v1.color, v2.color, barycentrics);
+                const float3 vertexNormal = normalize(interpolate(v0.normal, v1.normal, v2.normal, barycentrics));
+                float3 vertexColor = interpolate(v0.color, v1.color, v2.color, barycentrics);
+
+                // Multiply in the triangle's texture, as primaryHit() does.
+                const float2 texCoord = interpolate(v0.texCoord, v1.texCoord, v2.texCoord, barycentrics);
+                const uint textureIndex = TextureIndices[triangleIndex];
+                vertexColor *= SceneTextures[NonUniformResourceIndex(textureIndex)].SampleLevel(SceneSampler, texCoord, 0).rgb;
 
                 // The hardware raytracing shaders stop at MAX_BOUNCES hits: the last hit can only
                 // add light if it's a light itself, its shadow ray counts as blocked.

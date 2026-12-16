@@ -79,12 +79,14 @@ namespace toyraygun
             PassLayout m_postProcessingLayout;
             VkDescriptorPool m_descriptorPool;
             VkSampler m_postProcessingSampler;
+            VkSampler m_sceneSampler;
 
             bool createDescriptors();
             bool createPassLayout(PassLayout& layout, std::initializer_list<VkDescriptorSetLayoutBinding> bindings, std::vector<VkDescriptorPoolSize>& poolSizes, const char* name);
             void destroyPassLayout(PassLayout& layout);
             void writeUniformBufferDescriptors(PassLayout& layout, uint32_t binding);
             void writeImageDescriptors(PassLayout& layout, uint32_t binding, VkDescriptorType type, VkImageView view, VkImageLayout imageLayout);
+            void writeImageArrayDescriptors(PassLayout& layout, uint32_t binding, const std::vector<VkDescriptorImageInfo>& images);
             void writeStorageBufferDescriptors(PassLayout& layout, uint32_t binding, VulkanDevice::Buffer& buffer);
             void writeAccelerationStructureDescriptors(PassLayout& layout, uint32_t binding, VkAccelerationStructureKHR accelerationStructure);
 
@@ -110,6 +112,15 @@ namespace toyraygun
             uint32_t m_indexCount;
             uint32_t m_vertexCount;
             bool buildGeometry(const SceneRenderData* scene);
+
+            // Bindless textures: the raytracing shaders index the scene's textures as one array. Its
+            // descriptors are created before the scene is known, so the array has room for a fixed
+            // number of textures: kMaxSceneTextures, or less if the device supports less.
+            static constexpr uint32_t kMaxSceneTextures = 1024;
+            uint32_t m_maxSceneTextures;
+            std::vector<VulkanDevice::Image> m_sceneTextures;
+            VulkanDevice::Buffer m_textureIndexBuffer;
+            bool createSceneTextures(const SceneRenderData* scene);
 
             // Acceleration structures: a bottom level (BLAS) holding the scene's triangles and a top
             // level (TLAS) with a single instance of it. In Vulkan they're objects that live inside a

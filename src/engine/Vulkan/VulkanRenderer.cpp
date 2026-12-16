@@ -39,8 +39,10 @@ VulkanRenderer::VulkanRenderer() :
     m_postProcessingFragmentModule(VK_NULL_HANDLE),
     m_descriptorPool(VK_NULL_HANDLE),
     m_postProcessingSampler(VK_NULL_HANDLE),
+    m_sceneSampler(VK_NULL_HANDLE),
     m_indexCount(0),
     m_vertexCount(0),
+    m_maxSceneTextures(0),
     m_raytracingPipeline(VK_NULL_HANDLE),
     m_raygenRegion{},
     m_missRegion{},
@@ -133,6 +135,8 @@ void VulkanRenderer::destroy()
     destroyPassLayout(m_postProcessingLayout);
     vkDestroySampler(device, m_postProcessingSampler, nullptr);
     m_postProcessingSampler = VK_NULL_HANDLE;
+    vkDestroySampler(device, m_sceneSampler, nullptr);
+    m_sceneSampler = VK_NULL_HANDLE;
 
     for (VkShaderModule* module : { &m_raytracingModule, &m_accumulateModule, &m_postProcessingVertexModule, &m_postProcessingFragmentModule })
     {
@@ -158,6 +162,12 @@ void VulkanRenderer::destroy()
     m_device.destroyBuffer(m_indexBuffer);
     m_device.destroyBuffer(m_vertexBuffer);
     m_device.destroyBuffer(m_materialIDBuffer);
+    m_device.destroyBuffer(m_textureIndexBuffer);
+    for (VulkanDevice::Image& texture : m_sceneTextures)
+    {
+        m_device.destroyImage(texture);
+    }
+    m_sceneTextures.clear();
     destroyRenderTextures();
     m_device.destroyBuffer(m_captureReadback);
 
@@ -174,7 +184,7 @@ void VulkanRenderer::uploadScene(const SceneRenderData* scene)
         std::abort();
     }
 
-    if (!buildGeometry(scene))
+    if (!buildGeometry(scene) || !createSceneTextures(scene))
     {
         std::cerr << "Failed to load the scene." << std::endl;
         std::abort();
@@ -322,8 +332,22 @@ bool VulkanRenderer::createPassLayout(PassLayout& layout, std::initializer_list<
 {
     VkDevice device = m_device.getDevice();
 
+    // Arrays are sized for the most descriptors we support and only filled as far as needed.
+    // PARTIALLY_BOUND allows leaving the rest unwritten, as long as no shader accesses them.
+    std::vector<VkDescriptorBindingFlags> bindingFlags;
+    for (const VkDescriptorSetLayoutBinding& binding : bindings)
+    {
+        bindingFlags.push_back(binding.descriptorCount > 1 ? VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT : 0);
+    }
+
+    VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo = {};
+    bindingFlagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+    bindingFlagsInfo.bindingCount = (uint32_t)bindingFlags.size();
+    bindingFlagsInfo.pBindingFlags = bindingFlags.data();
+
     VkDescriptorSetLayoutCreateInfo setLayoutInfo = {};
     setLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    setLayoutInfo.pNext = &bindingFlagsInfo;
     setLayoutInfo.bindingCount = (uint32_t)bindings.size();
     setLayoutInfo.pBindings = bindings.begin();
     VK_CHECK(vkCreateDescriptorSetLayout(device, &setLayoutInfo, nullptr, &layout.setLayout));
@@ -383,6 +407,23 @@ bool VulkanRenderer::createDescriptors()
     VK_CHECK(vkCreateSampler(device, &samplerInfo, nullptr, &m_postProcessingSampler));
     m_device.setObjectName(VK_OBJECT_TYPE_SAMPLER, (uint64_t)m_postProcessingSampler, "Post processing sampler");
 
+    // The scene's textures are sampled with linear filtering and repeat, also as an immutable sampler.
+    samplerInfo.magFilter = VK_FILTER_LINEAR;
+    samplerInfo.minFilter = VK_FILTER_LINEAR;
+    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    VK_CHECK(vkCreateSampler(device, &samplerInfo, nullptr, &m_sceneSampler));
+    m_device.setObjectName(VK_OBJECT_TYPE_SAMPLER, (uint64_t)m_sceneSampler, "Scene sampler");
+
+    // Desktop GPUs support far more sampled images than we ask for, but the spec only guarantees 16.
+    // Resources of every type count towards the per stage limit, 16 leaves room for the other bindings.
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(m_device.getPhysicalDevice(), &properties);
+    m_maxSceneTextures = std::min({ kMaxSceneTextures, properties.limits.maxPerStageDescriptorSampledImages,
+        properties.limits.maxDescriptorSetSampledImages, properties.limits.maxPerStageResources - 16 });
+
     // Set layouts, one binding per resource in each shader. The binding numbers must match the
     // [[vk::binding(n, 0)]] annotations, and validation checks them against the SPIR-V when the
     // pipelines are created. HLSL to Vulkan descriptor types:
@@ -405,6 +446,9 @@ bool VulkanRenderer::createDescriptors()
             { 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             1, raytracingStages, nullptr }, // Vertices
             { 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             1, raytracingStages, nullptr }, // MaterialIDs
             { 6, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             1, raytracingStages, nullptr }, // uniforms
+            { 7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             1, raytracingStages, nullptr }, // TextureIndices
+            { 8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, m_maxSceneTextures, raytracingStages, nullptr }, // SceneTextures
+            { 9, VK_DESCRIPTOR_TYPE_SAMPLER,                    1, raytracingStages, &m_sceneSampler }, // SceneSampler
         }, poolSizes, "Raytracing"))
         && (hardwareRaytracing || createPassLayout(m_softwareRaytracingLayout, {
             { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // RenderTarget
@@ -418,6 +462,9 @@ bool VulkanRenderer::createDescriptors()
             { 8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // Paths
             { 9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // Hits
             { 10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // ShadowRays
+            { 11, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // TextureIndices
+            { 12, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, m_maxSceneTextures, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // SceneTextures
+            { 13, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, &m_sceneSampler }, // SceneSampler
         }, poolSizes, "Software raytracing"))
         && createPassLayout(m_accumulateLayout, {
             { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }, // InputTexture
@@ -523,6 +570,27 @@ void VulkanRenderer::writeImageDescriptors(PassLayout& layout, uint32_t binding,
         write.descriptorCount = 1;
         write.descriptorType = type;
         write.pImageInfo = &imageInfo;
+        vkUpdateDescriptorSets(m_device.getDevice(), 1, &write, 0, nullptr);
+    }
+}
+
+// Points the start of an array of sampled images at these images, in every frame's descriptor set.
+void VulkanRenderer::writeImageArrayDescriptors(PassLayout& layout, uint32_t binding, const std::vector<VkDescriptorImageInfo>& images)
+{
+    if (layout.setLayout == VK_NULL_HANDLE)
+    {
+        return; // The pass doesn't exist in this raytracing mode.
+    }
+
+    for (uint32_t i = 0; i < VulkanDevice::kMaxFramesInFlight; ++i)
+    {
+        VkWriteDescriptorSet write = {};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = layout.sets[i];
+        write.dstBinding = binding;
+        write.descriptorCount = (uint32_t)images.size();
+        write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        write.pImageInfo = images.data();
         vkUpdateDescriptorSets(m_device.getDevice(), 1, &write, 0, nullptr);
     }
 }
@@ -693,14 +761,15 @@ bool VulkanRenderer::createRandomTexture()
 bool VulkanRenderer::buildGeometry(const SceneRenderData* scene)
 {
     // Must match struct Vertex in Raytracing.hlsl. -fvk-use-dx-layout gives the StructuredBuffer
-    // D3D's tightly packed layout, so this is 36 bytes like D3D12's vertex.
+    // D3D's tightly packed layout, so this is 44 bytes like D3D12's vertex.
     struct Vertex
     {
         float position[3];
         float normal[3];
         float color[3];
+        float texCoord[2];
     };
-    static_assert(sizeof(Vertex) == 36, "Vertex must match the shader's layout.");
+    static_assert(sizeof(Vertex) == 44, "Vertex must match the shader's layout.");
 
     if (scene->m_indexBuffer.empty() || scene->m_vertexBuffer.empty())
     {
@@ -714,7 +783,8 @@ bool VulkanRenderer::buildGeometry(const SceneRenderData* scene)
         const bx::Vec3& p = scene->m_vertexBuffer[i];
         const bx::Vec3& n = scene->m_normalBuffer[i];
         const bx::Vec3& c = scene->m_colorBuffer[i];
-        vertices[i] = { { p.x, p.y, p.z }, { n.x, n.y, n.z }, { c.x, c.y, c.z } };
+        const TexCoord& t = scene->m_texCoordBuffer[i];
+        vertices[i] = { { p.x, p.y, p.z }, { n.x, n.y, n.z }, { c.x, c.y, c.z }, { t.u, t.v } };
     }
 
     const std::vector<uint32_t>& indices = scene->m_indexBuffer;
@@ -752,6 +822,68 @@ bool VulkanRenderer::buildGeometry(const SceneRenderData* scene)
     writeStorageBufferDescriptors(m_softwareRaytracingLayout, 2, m_indexBuffer);      // Indices
     writeStorageBufferDescriptors(m_softwareRaytracingLayout, 3, m_vertexBuffer);     // Vertices
     writeStorageBufferDescriptors(m_softwareRaytracingLayout, 4, m_materialIDBuffer); // MaterialIDs
+    return true;
+}
+
+// Creates the scene's textures, points the shaders' texture array at them and uploads the index of
+// each triangle's texture.
+bool VulkanRenderer::createSceneTextures(const SceneRenderData* scene)
+{
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(m_device.getPhysicalDevice(), &properties);
+    const uint32_t maxSize = properties.limits.maxImageDimension2D;
+
+    std::vector<uint32_t> textureIndices = scene->m_textureIndexBuffer;
+    size_t textureCount = scene->m_textures.size();
+    if (textureCount > m_maxSceneTextures)
+    {
+        std::cerr << "Warning: the scene has " << textureCount << " textures, only the first " << m_maxSceneTextures << " are used." << std::endl;
+        textureCount = m_maxSceneTextures;
+
+        // The rest use the white texture, which is always the first.
+        for (uint32_t& index : textureIndices)
+        {
+            index = (index < textureCount) ? index : 0;
+        }
+    }
+
+    m_sceneTextures.resize(textureCount);
+    std::vector<VkDescriptorImageInfo> imageInfos(textureCount);
+    for (size_t i = 0; i < textureCount; ++i)
+    {
+        const SceneTexture& texture = scene->m_textures[i];
+        imageInfos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+        if ((uint32_t)texture.width > maxSize || (uint32_t)texture.height > maxSize)
+        {
+            std::cerr << "Warning: " << texture.path << " is too large for this device (" << texture.width << " x " << texture.height << ")." << std::endl;
+            imageInfos[i].imageView = m_sceneTextures[0].view;
+            continue;
+        }
+
+        // The sRGB format converts to linear color when sampled.
+        const std::string name = "Scene texture " + texture.path;
+        if (!m_device.createImage(m_sceneTextures[i], (uint32_t)texture.width, (uint32_t)texture.height, VK_FORMAT_R8G8B8A8_SRGB,
+                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, name.c_str())
+            || !m_device.uploadImage(m_sceneTextures[i], texture.pixels.data(), texture.pixels.size(),
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, getRaytracingStage(), VK_ACCESS_2_SHADER_SAMPLED_READ_BIT))
+        {
+            return false;
+        }
+        imageInfos[i].imageView = m_sceneTextures[i].view;
+    }
+
+    if (!m_device.createBufferFromData(m_textureIndexBuffer, textureIndices.data(), textureIndices.size() * sizeof(uint32_t),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "Texture index buffer",
+            getRaytracingStage(), VK_ACCESS_2_SHADER_STORAGE_READ_BIT))
+    {
+        return false;
+    }
+
+    writeStorageBufferDescriptors(m_raytracingLayout, 7, m_textureIndexBuffer);          // TextureIndices
+    writeStorageBufferDescriptors(m_softwareRaytracingLayout, 11, m_textureIndexBuffer); // TextureIndices
+    writeImageArrayDescriptors(m_raytracingLayout, 8, imageInfos);                       // SceneTextures
+    writeImageArrayDescriptors(m_softwareRaytracingLayout, 12, imageInfos);              // SceneTextures
     return true;
 }
 

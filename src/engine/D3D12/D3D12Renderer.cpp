@@ -25,7 +25,15 @@ using namespace DirectX;
 const wchar_t* D3D12Renderer::kPrimaryHitGroupName = L"PrimaryHitGroup";
 const wchar_t* D3D12Renderer::kShadowHitGroupName = L"ShadowHitGroup";
 
+// Samples the scene's textures, register s0 in both the hardware and software raytracing shaders.
+static CD3DX12_STATIC_SAMPLER_DESC getSceneSamplerDesc()
+{
+    return CD3DX12_STATIC_SAMPLER_DESC(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+        D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+}
+
 D3D12Renderer::D3D12Renderer() :
+    m_sceneTexturesGPUHandle{},
     m_wavefrontDescriptorIndices{ UINT_MAX, UINT_MAX, UINT_MAX },
     m_captureFootprint{},
     m_captureRecorded(false),
@@ -80,6 +88,16 @@ bool D3D12Renderer::init()
     }
 
     m_device->CreateDeviceResources();
+
+    // Scene textures are bindless, and tier 1 hardware doesn't support unbounded descriptor ranges.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+    if (FAILED(m_device->GetD3DDevice()->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options)))
+        || options.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_2)
+    {
+        std::cerr << "The GPU doesn't support D3D12 resource binding tier 2, which is required." << std::endl;
+        return false;
+    }
+
     m_device->createWindowSizeDependentResources();
 
     if (toyraygun::Engine::instance()->isImGuiEnabled() && !initImGui())
@@ -126,10 +144,11 @@ void D3D12Renderer::uploadScene(const toyraygun::SceneRenderData* scene)
     }
 
     // Create a heap for descriptors.
-    createDescriptorHeap();
+    createDescriptorHeap(scene);
 
     // Build geometry to be used in the sample.
     buildGeometry(scene);
+    createSceneTextures(scene);
 
     if (hardwareRaytracing)
     {
@@ -260,20 +279,22 @@ void D3D12Renderer::createTexture(D3D12Texture& texture, DXGI_FORMAT format)
     texture.srvGPUHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(m_descriptorHeap->GetGPUDescriptorHandleForHeapStart(), texture.srvHeapIndex, m_descriptorSize);
 }
 
-void D3D12Renderer::createDescriptorHeap()
+void D3D12Renderer::createDescriptorHeap(const toyraygun::SceneRenderData* scene)
 {
     auto device = m_device->GetD3DDevice();
 
     D3D12_DESCRIPTOR_HEAP_DESC descriptorHeapDesc = {};
     // Allocated in order of creation:
-    // - index, vertex and material ID buffer SRVs
+    // - index, vertex, material ID and texture index buffer SRVs
+    // - scene texture SRVs
     // - software raytracing only: CWBVH node and triangle buffer SRVs
     // - random texture UAV
     // - raytracing output, accumulate and post processing texture UAVs and SRVs
     // - software raytracing only: wavefront path, hit and shadow ray buffer UAVs
     // - fullscreen triangle vertex buffer SRV
-    // That's 16 at most. Window size dependent resources reuse their descriptors when they're recreated.
-    descriptorHeapDesc.NumDescriptors = 16;
+    // That's 17 at most besides the scene textures. Window size dependent resources reuse their
+    // descriptors when they're recreated.
+    descriptorHeapDesc.NumDescriptors = 17 + (UINT)scene->m_textures.size();
     descriptorHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     descriptorHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     descriptorHeapDesc.NodeMask = 0;
@@ -299,6 +320,7 @@ void D3D12Renderer::buildGeometry(const toyraygun::SceneRenderData* scene)
             XMFLOAT3(scene->m_vertexBuffer[i].x, scene->m_vertexBuffer[i].y, scene->m_vertexBuffer[i].z),
             XMFLOAT3(scene->m_normalBuffer[i].x, scene->m_normalBuffer[i].y, scene->m_normalBuffer[i].z),
             XMFLOAT3(scene->m_colorBuffer[i].x, scene->m_colorBuffer[i].y, scene->m_colorBuffer[i].z),
+            XMFLOAT2(scene->m_texCoordBuffer[i].u, scene->m_texCoordBuffer[i].v),
         });
     }
 
@@ -308,14 +330,95 @@ void D3D12Renderer::buildGeometry(const toyraygun::SceneRenderData* scene)
         materialIDs.push_back(scene->m_materialIDBuffer[i]);
     }
 
+    std::vector<uint32_t> textureIndices = scene->m_textureIndexBuffer;
+
     AllocateUploadBuffer(device, indices.data(), sizeof(Index) * indices.size(), &m_indexBuffer.resource);
     AllocateUploadBuffer(device, vertices.data(), sizeof(Vertex) * vertices.size(), &m_vertexBuffer.resource);
     AllocateUploadBuffer(device, materialIDs.data(), sizeof(uint32_t) * materialIDs.size(), &m_materialIDBuffer.resource);
+    AllocateUploadBuffer(device, textureIndices.data(), sizeof(uint32_t) * textureIndices.size(), &m_textureIndexBuffer.resource);
 
     // Raw (ByteAddressBuffer) views count elements in 32-bit words.
     createBufferSRV(&m_indexBuffer, (sizeof(Index) * indices.size()) / sizeof(uint32_t), 0);
     createBufferSRV(&m_vertexBuffer, vertices.size(), sizeof(Vertex));
     createBufferSRV(&m_materialIDBuffer, materialIDs.size(), sizeof(uint32_t));
+    createBufferSRV(&m_textureIndexBuffer, textureIndices.size(), sizeof(uint32_t));
+}
+
+// Creates the scene's textures and their SRVs, which are allocated one after the other so the
+// shaders can index them as an array.
+void D3D12Renderer::createSceneTextures(const toyraygun::SceneRenderData* scene)
+{
+    auto device = m_device->GetD3DDevice();
+    auto commandList = m_device->GetCommandList();
+    auto commandAllocator = m_device->GetCommandAllocator();
+
+    // The GPU is idle here, nothing else is being recorded.
+    ThrowIfFailed(commandAllocator->Reset());
+    ThrowIfFailed(commandList->Reset(commandAllocator, nullptr));
+
+    // The sRGB format converts to linear color when sampled.
+    const DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    const auto defaultHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+    const auto uploadHeapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+    std::vector<ComPtr<ID3D12Resource>> uploadBuffers;
+
+    for (size_t i = 0; i < scene->m_textures.size(); ++i)
+    {
+        const toyraygun::SceneTexture& texture = scene->m_textures[i];
+
+        ComPtr<ID3D12Resource> resource;
+        if (texture.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || texture.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+        {
+            // Use the white texture, which is always the first.
+            std::cerr << "Warning: " << texture.path << " is too large for a D3D12 texture (" << texture.width << " x " << texture.height << ")." << std::endl;
+            resource = m_sceneTextures[0];
+        }
+        else
+        {
+            const auto textureDesc = CD3DX12_RESOURCE_DESC::Tex2D(format, texture.width, texture.height, 1, 1);
+            ThrowIfFailed(device->CreateCommittedResource(
+                &defaultHeapProperties, D3D12_HEAP_FLAG_NONE, &textureDesc, D3D12_RESOURCE_STATE_COPY_DEST,
+                nullptr, IID_PPV_ARGS(&resource)));
+            resource->SetName(L"SceneTexture");
+
+            ComPtr<ID3D12Resource> uploadBuffer;
+            const auto uploadBufferDesc = CD3DX12_RESOURCE_DESC::Buffer(GetRequiredIntermediateSize(resource.Get(), 0, 1));
+            ThrowIfFailed(device->CreateCommittedResource(
+                &uploadHeapProperties, D3D12_HEAP_FLAG_NONE, &uploadBufferDesc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                nullptr, IID_PPV_ARGS(&uploadBuffer)));
+
+            D3D12_SUBRESOURCE_DATA textureData = {};
+            textureData.pData = texture.pixels.data();
+            textureData.RowPitch = (LONG_PTR)texture.width * 4;
+            textureData.SlicePitch = textureData.RowPitch * texture.height;
+            UpdateSubresources(commandList, resource.Get(), uploadBuffer.Get(), 0, 0, 1, &textureData);
+            uploadBuffers.push_back(uploadBuffer);
+
+            const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+                resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            commandList->ResourceBarrier(1, &barrier);
+        }
+
+        D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+        srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srvDesc.Format = format;
+        srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MipLevels = 1;
+
+        D3D12_CPU_DESCRIPTOR_HANDLE srvDescriptorHandle;
+        const UINT descriptorIndex = allocateDescriptor(&srvDescriptorHandle);
+        device->CreateShaderResourceView(resource.Get(), &srvDesc, srvDescriptorHandle);
+        if (i == 0)
+        {
+            m_sceneTexturesGPUHandle = CD3DX12_GPU_DESCRIPTOR_HANDLE(m_descriptorHeap->GetGPUDescriptorHandleForHeapStart(), descriptorIndex, m_descriptorSize);
+        }
+
+        m_sceneTextures.push_back(resource);
+    }
+
+    m_device->ExecuteCommandList();
+    // Keep the upload buffers alive until the copies have finished.
+    m_device->WaitForGpu();
 }
 
 // Build acceleration structures needed for raytracing.
@@ -540,6 +643,8 @@ void D3D12Renderer::releaseDeviceDependentResources()
     m_indexBuffer.resource.Reset();
     m_vertexBuffer.resource.Reset();
     m_materialIDBuffer.resource.Reset();
+    m_textureIndexBuffer.resource.Reset();
+    m_sceneTextures.clear();
     m_perFrameConstants.Reset();
     m_rayGenShaderTable.Reset();
     m_missShaderTable.Reset();
@@ -736,6 +841,7 @@ UINT D3D12Renderer::allocateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* cpuDescripto
     auto descriptorHeapCpuBase = m_descriptorHeap->GetCPUDescriptorHandleForHeapStart();
     if (descriptorIndexToUse >= m_descriptorHeap->GetDesc().NumDescriptors)
     {
+        ThrowIfFalse(m_descriptorsAllocated < m_descriptorHeap->GetDesc().NumDescriptors, "The descriptor heap is full, see createDescriptorHeap().\n");
         descriptorIndexToUse = m_descriptorsAllocated++;
     }
     *cpuDescriptor = CD3DX12_CPU_DESCRIPTOR_HANDLE(descriptorHeapCpuBase, descriptorIndexToUse, m_descriptorSize);
@@ -830,14 +936,16 @@ void D3D12Renderer::createRaytracingPipeline()
     // Global Root Signature
     // This is a root signature that is shared across all raytracing shaders invoked during a DispatchRays() call.
     {
-        CD3DX12_DESCRIPTOR_RANGE ranges[5]; // Perfomance TIP: Order from most frequent to least frequent.
+        CD3DX12_DESCRIPTOR_RANGE ranges[7]; // Perfomance TIP: Order from most frequent to least frequent.
         ranges[0].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0);  // Output
         ranges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2);  // Random Texture
         ranges[2].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3);  // Index
         ranges[3].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4);  // Vertex
         ranges[4].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 5);  // MaterialIDs
+        ranges[5].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 6);  // TextureIndices
+        ranges[6].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 0, 1); // SceneTextures, unbounded
 
-        CD3DX12_ROOT_PARAMETER rootParameters[7];
+        CD3DX12_ROOT_PARAMETER rootParameters[9];
         rootParameters[0].InitAsDescriptorTable(1, &ranges[0]); // Output
         rootParameters[1].InitAsShaderResourceView(0);          // Acceleration Structure
         rootParameters[2].InitAsConstantBufferView(0);          // Uniforms
@@ -845,8 +953,11 @@ void D3D12Renderer::createRaytracingPipeline()
         rootParameters[4].InitAsDescriptorTable(1, &ranges[2]); // Index
         rootParameters[5].InitAsDescriptorTable(1, &ranges[3]); // Vertex
         rootParameters[6].InitAsDescriptorTable(1, &ranges[4]); // MaterialIDs
+        rootParameters[7].InitAsDescriptorTable(1, &ranges[5]); // TextureIndices
+        rootParameters[8].InitAsDescriptorTable(1, &ranges[6]); // SceneTextures
 
-        CD3DX12_ROOT_SIGNATURE_DESC globalRootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters);
+        const auto sampler = getSceneSamplerDesc();
+        CD3DX12_ROOT_SIGNATURE_DESC globalRootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters, 1, &sampler);
         serializeAndCreateRootSignature(globalRootSignatureDesc, &m_raytracingGlobalRootSignature);
     }
 
@@ -982,6 +1093,8 @@ void D3D12Renderer::performRaytracing()
     commandList->SetComputeRootDescriptorTable(4, m_indexBuffer.gpuDescriptorHandle);
     commandList->SetComputeRootDescriptorTable(5, m_vertexBuffer.gpuDescriptorHandle);
     commandList->SetComputeRootDescriptorTable(6, m_materialIDBuffer.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(7, m_textureIndexBuffer.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(8, m_sceneTexturesGPUHandle);
 
     // Since each shader table has only one shader record, the stride is same as the size.
     D3D12_DISPATCH_RAYS_DESC dispatchDesc = {};
@@ -1097,7 +1210,7 @@ void D3D12Renderer::createWavefrontPipelines()
 
     // One root signature for all kernels, matching the registers in SoftwareRaytracing/Common.hlsl.
     {
-        CD3DX12_DESCRIPTOR_RANGE ranges[10];
+        CD3DX12_DESCRIPTOR_RANGE ranges[12];
         ranges[0].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0);  // RenderTarget
         ranges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1);  // RandomTexture
         ranges[2].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);  // Indices
@@ -1108,15 +1221,18 @@ void D3D12Renderer::createWavefrontPipelines()
         ranges[7].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2);  // Paths
         ranges[8].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3);  // Hits
         ranges[9].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 4);  // ShadowRays
+        ranges[10].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 5); // TextureIndices
+        ranges[11].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 0, 1); // SceneTextures, unbounded
 
-        CD3DX12_ROOT_PARAMETER rootParameters[11];
+        CD3DX12_ROOT_PARAMETER rootParameters[13];
         for (UINT i = 0; i < ARRAYSIZE(ranges); ++i)
         {
             rootParameters[i].InitAsDescriptorTable(1, &ranges[i]);
         }
-        rootParameters[10].InitAsConstantBufferView(0);         // uniforms
+        rootParameters[12].InitAsConstantBufferView(0);         // uniforms
 
-        CD3DX12_ROOT_SIGNATURE_DESC rootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters);
+        const auto sampler = getSceneSamplerDesc();
+        CD3DX12_ROOT_SIGNATURE_DESC rootSignatureDesc(ARRAYSIZE(rootParameters), rootParameters, 1, &sampler);
         serializeAndCreateRootSignature(rootSignatureDesc, &m_softwareRaytracingRootSignature);
     }
 
@@ -1152,11 +1268,13 @@ void D3D12Renderer::performSoftwareRaytracing()
     commandList->SetComputeRootDescriptorTable(7, m_wavefrontPaths.gpuDescriptorHandle);
     commandList->SetComputeRootDescriptorTable(8, m_wavefrontHits.gpuDescriptorHandle);
     commandList->SetComputeRootDescriptorTable(9, m_wavefrontShadowRays.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(10, m_textureIndexBuffer.gpuDescriptorHandle);
+    commandList->SetComputeRootDescriptorTable(11, m_sceneTexturesGPUHandle);
 
     // Copy the updated scene constant buffer to GPU.
     memcpy(&m_mappedConstantData[bufferIndex].constants, &m_sceneCB[bufferIndex], sizeof(m_sceneCB[bufferIndex]));
     auto cbGpuAddress = m_perFrameConstants->GetGPUVirtualAddress() + bufferIndex * sizeof(m_mappedConstantData[0]);
-    commandList->SetComputeRootConstantBufferView(10, cbGpuAddress);
+    commandList->SetComputeRootConstantBufferView(12, cbGpuAddress);
 
     const UINT groupCount = toyraygun::getWavefrontGroupCount((uint32_t)m_width, (uint32_t)m_height);
     for (toyraygun::WavefrontKernel kernel : toyraygun::kWavefrontSchedule)

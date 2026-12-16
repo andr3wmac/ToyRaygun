@@ -44,7 +44,6 @@ namespace toyraygun
 
         // Multiplied with the vertex color. The first is a single white pixel used by everything
         // without a texture, so every triangle has a valid texture to sample.
-        // Only the Metal renderer uses textures so far.
         std::vector<SceneTexture> m_textures;
 
         // The light the shaders sample. The shaders support a single area light.

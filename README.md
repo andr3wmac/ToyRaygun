@@ -16,13 +16,10 @@ A fun project to explore the differences between DirectX 12, Metal, and Vulkan r
 - Direct lighting with shadows
 - Multi-bounce lighting
 - Dear ImGui overlay (windowed only)
+- JSON scenes with OBJ meshes and bindless textures
 - Free-view camera (WASD + right mouse drag)
 - Software raytracing (D3D12 and Vulkan) for GPUs without hardware raytracing: a wavefront path tracer in compute shaders, tracing a CWBVH built with TinyBVH. Renders the same image as hardware raytracing.
 - Switching backend (D3D12 / Vulkan) and raytracing mode (hardware / software) at runtime from the overlay
-
-# To Be Completed
-
-- OBJ and Texture support
 
 # Usage
 
@@ -32,7 +29,7 @@ Run from the `runtime` folder:
 ToyRaygun [--scene <file.json>] [--backend <name>] [--software-rt] [--output <file.png>] [--frames <count>]
 ```
 
-- `--scene <file.json>`: scene file to load, defaults to `scenes/cornell_box.json`.
+- `--scene <file.json>`: scene file to load, defaults to `scenes/living_room.json`.
 - `--backend <name>`: rendering backend to use (`d3d12`, `metal`, `vulkan`), defaults to the platform's native API.
 - `--software-rt`: trace rays in compute shaders even if the GPU supports hardware raytracing. Without hardware support this is the fallback anyway.
 - `--output <file.png>`: render headless (no window) and save the final frame as a PNG. 

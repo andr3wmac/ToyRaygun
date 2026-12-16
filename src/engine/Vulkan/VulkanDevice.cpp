@@ -399,6 +399,9 @@ bool VulkanDevice::checkPhysicalDevice(VkPhysicalDevice physicalDevice, uint32_t
     {
         { features12.bufferDeviceAddress,                       "bufferDeviceAddress" },
         { features12.scalarBlockLayout,                         "scalarBlockLayout" },
+        { features12.runtimeDescriptorArray,                    "runtimeDescriptorArray" },
+        { features12.shaderSampledImageArrayNonUniformIndexing, "shaderSampledImageArrayNonUniformIndexing" },
+        { features12.descriptorBindingPartiallyBound,           "descriptorBindingPartiallyBound" },
         { features13.synchronization2,                          "synchronization2" },
         { features13.dynamicRendering,                          "dynamicRendering" },
     };
@@ -592,6 +595,12 @@ bool VulkanDevice::createDevice()
     features12.pNext = &features13;
     features12.bufferDeviceAddress = VK_TRUE; // GPU pointers, used by acceleration structures and shader binding tables.
     features12.scalarBlockLayout = VK_TRUE;   // D3D style buffer layouts, see -fvk-use-dx-layout in VulkanShader.
+
+    // Bindless scene textures: an array without a fixed size in the shader, indexed with a different
+    // texture per ray, whose descriptors beyond the scene's texture count are never written.
+    features12.runtimeDescriptorArray = VK_TRUE;
+    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    features12.descriptorBindingPartiallyBound = VK_TRUE;
 
     VkPhysicalDeviceFeatures2 features = {};
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;

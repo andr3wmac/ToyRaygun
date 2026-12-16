@@ -37,6 +37,7 @@ struct Vertex
     float3 position;
     float3 normal;
     float3 color;
+    float2 texCoord;
 };
 
 // A path's next ray and how much of the light it finds still reaches the camera. 48 bytes, as
@@ -80,6 +81,11 @@ struct ShadowRay
 [[vk::binding(9, 0)]] RWStructuredBuffer<float4> Hits : register(u3); // t, barycentrics, primitive index (asuint).
 [[vk::binding(10, 0)]] RWStructuredBuffer<ShadowRay> ShadowRays : register(u4);
 
+// Bindless textures, as in Raytracing.hlsl.
+[[vk::binding(11, 0)]] StructuredBuffer<uint> TextureIndices : register(t5);
+[[vk::binding(12, 0)]] Texture2D<float4> SceneTextures[] : register(t0, space1);
+[[vk::binding(13, 0)]] SamplerState SceneSampler : register(s0);
+
 uint getPathCount()
 {
     return uniforms.width * uniforms.height;
@@ -97,6 +103,11 @@ uint3 loadTriangleIndices(uint triangleIndex)
 
 // As HitAttribute() in Raytracing.hlsl.
 float3 interpolate(float3 a, float3 b, float3 c, float2 barycentrics)
+{
+    return a + barycentrics.x * (b - a) + barycentrics.y * (c - a);
+}
+
+float2 interpolate(float2 a, float2 b, float2 c, float2 barycentrics)
 {
     return a + barycentrics.x * (b - a) + barycentrics.y * (c - a);
 }

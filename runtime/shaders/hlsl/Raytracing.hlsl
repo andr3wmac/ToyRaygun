@@ -16,6 +16,7 @@ struct Vertex
     float3 position;
     float3 normal;
     float3 color;
+    float2 texCoord;
 };
 
 // register() is used by D3D12, [[vk::binding(binding, set)]] by Vulkan (D3D12 ignores it).
@@ -30,6 +31,12 @@ struct Vertex
 [[vk::binding(5, 0)]] StructuredBuffer<uint> MaterialIDs : register(t5);
 
 [[vk::binding(6, 0)]] ConstantBuffer<Uniforms> uniforms : register(b0);
+
+// Bindless textures: all of the scene's textures in an array with no fixed size, and the index of
+// each triangle's texture in it. The array has its own register space as it takes up all of its registers.
+[[vk::binding(7, 0)]] StructuredBuffer<uint> TextureIndices : register(t6);
+[[vk::binding(8, 0)]] Texture2D<float4> SceneTextures[] : register(t0, space1);
+[[vk::binding(9, 0)]] SamplerState SceneSampler : register(s0);
 
 // Load the three 32 bit indices of a triangle from a byte addressed buffer.
 uint3 LoadTriangleIndices(uint triangleIndex)
@@ -60,6 +67,13 @@ float3 HitWorldPosition()
 
 // Retrieve attribute at a hit position interpolated from vertex attributes using the hit's barycentrics.
 float3 HitAttribute(float3 vertexAttribute[3], BuiltInTriangleIntersectionAttributes attr)
+{
+    return vertexAttribute[0] +
+        attr.barycentrics.x * (vertexAttribute[1] - vertexAttribute[0]) +
+        attr.barycentrics.y * (vertexAttribute[2] - vertexAttribute[0]);
+}
+
+float2 HitAttribute(float2 vertexAttribute[3], BuiltInTriangleIntersectionAttributes attr)
 {
     return vertexAttribute[0] +
         attr.barycentrics.x * (vertexAttribute[1] - vertexAttribute[0]) +
@@ -176,7 +190,7 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
         Vertices[indices[1]].normal,
         Vertices[indices[2]].normal
     };
-    float3 vertexNormal = HitAttribute(vertexNormals, attr);
+    float3 vertexNormal = normalize(HitAttribute(vertexNormals, attr));
 
     // Retrieve corresponding vertex colors for the triangle vertices.
     float3 vertexColors[3] = {
@@ -194,6 +208,20 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
     // Default
     if (materialID == MATERIAL_DEFAULT)
     {
+        // Multiply in the triangle's texture, which is plain white for untextured materials. The
+        // sRGB texture format converts to linear color when sampled. Rays have no derivatives to
+        // pick a mip level with, so this samples the full size image and leaves antialiasing to
+        // accumulating jittered frames. Neighbouring rays can hit different textures, which
+        // NonUniformResourceIndex tells the compiler.
+        float2 vertexTexCoords[3] = {
+            Vertices[indices[0]].texCoord,
+            Vertices[indices[1]].texCoord,
+            Vertices[indices[2]].texCoord
+        };
+        float2 texCoord = HitAttribute(vertexTexCoords, attr);
+        uint textureIndex = TextureIndices[triangleIndex];
+        vertexColor *= SceneTextures[NonUniformResourceIndex(textureIndex)].SampleLevel(SceneSampler, texCoord, 0).rgb;
+
         // Per pixel offset into the sample sequence, so neighbouring pixels sample different
         // points on the light rather than all sharing one per frame.
         uint offset = RandomTexture[DispatchRaysIndex().xy].x;
