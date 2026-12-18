@@ -18,8 +18,9 @@
  * accumulate pass averages afterwards like the hardware raytracing output.
  *
  * Every kernel declares all of the bindings below, so they share one root signature / descriptor
- * set layout. Shader includes aren't recursive: kernels include shaders/common.h before this file,
- * and TraverseCWBVH.hlsl after it if they trace rays.
+ * set layout. Shader includes aren't recursive: kernels include shaders/common.h and
+ * SceneTypes.hlsl before this file, SceneSurface.hlsl after it, then TraverseCWBVH.hlsl if they
+ * trace rays.
 */
 
 // Hits per path, as MAX_BOUNCES in Raytracing.hlsl and kWavefrontMaxDepth in Wavefront.h.
@@ -31,14 +32,6 @@
 
 // Threads per group, as kWavefrontGroupSize in Wavefront.h.
 #define WAVEFRONT_GROUP_SIZE 64
-
-struct Vertex
-{
-    float3 position;
-    float3 normal;
-    float3 color;
-    float2 texCoord;
-};
 
 // A path's next ray and how much of the light it finds still reaches the camera. 48 bytes, as
 // kWavefrontPathStride in Wavefront.h.
@@ -78,7 +71,7 @@ struct ShadowRay
 
 // Per path state, one element per pixel.
 [[vk::binding(8, 0)]] RWStructuredBuffer<PathState> Paths : register(u2);
-[[vk::binding(9, 0)]] RWStructuredBuffer<float4> Hits : register(u3); // t, barycentrics, primitive index (asuint).
+[[vk::binding(9, 0)]] RWStructuredBuffer<Hit> Hits : register(u3); // Written by extend, read by shade.
 [[vk::binding(10, 0)]] RWStructuredBuffer<ShadowRay> ShadowRays : register(u4);
 
 // Bindless textures, as in Raytracing.hlsl.
@@ -94,22 +87,6 @@ uint getPathCount()
 uint2 getPixel(uint pathIndex)
 {
     return uint2(pathIndex % uniforms.width, pathIndex / uniforms.width);
-}
-
-uint3 loadTriangleIndices(uint triangleIndex)
-{
-    return Indices.Load3(triangleIndex * 3 * 4);
-}
-
-// As HitAttribute() in Raytracing.hlsl.
-float3 interpolate(float3 a, float3 b, float3 c, float2 barycentrics)
-{
-    return a + barycentrics.x * (b - a) + barycentrics.y * (c - a);
-}
-
-float2 interpolate(float2 a, float2 b, float2 c, float2 barycentrics)
-{
-    return a + barycentrics.x * (b - a) + barycentrics.y * (c - a);
 }
 
 // The same rays as GenerateCameraRay() in Raytracing.hlsl, including the jitter, so both modes

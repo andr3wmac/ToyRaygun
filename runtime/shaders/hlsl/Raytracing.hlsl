@@ -8,16 +8,9 @@
 */
 
 #include "shaders/common.h"
+#include "shaders/hlsl/SceneTypes.hlsl"
 
 #define MAX_BOUNCES 3
-
-struct Vertex
-{
-    float3 position;
-    float3 normal;
-    float3 color;
-    float2 texCoord;
-};
 
 // register() is used by D3D12, [[vk::binding(binding, set)]] by Vulkan (D3D12 ignores it).
 // Vulkan has a single binding namespace per descriptor set, unlike D3D12's separate t/u/b/s
@@ -38,13 +31,7 @@ struct Vertex
 [[vk::binding(8, 0)]] Texture2D<float4> SceneTextures[] : register(t0, space1);
 [[vk::binding(9, 0)]] SamplerState SceneSampler : register(s0);
 
-// Load the three 32 bit indices of a triangle from a byte addressed buffer.
-uint3 LoadTriangleIndices(uint triangleIndex)
-{
-    const uint indexSizeInBytes = 4;
-    const uint indicesPerTriangle = 3;
-    return Indices.Load3(triangleIndex * indicesPerTriangle * indexSizeInBytes);
-}
+#include "shaders/hlsl/SceneSurface.hlsl"
 
 typedef BuiltInTriangleIntersectionAttributes MyAttributes;
 
@@ -65,19 +52,15 @@ float3 HitWorldPosition()
     return WorldRayOrigin() + RayTCurrent() * WorldRayDirection();
 }
 
-// Retrieve attribute at a hit position interpolated from vertex attributes using the hit's barycentrics.
-float3 HitAttribute(float3 vertexAttribute[3], BuiltInTriangleIntersectionAttributes attr)
+// The closest hit as SceneTypes.hlsl's Hit, the same as the software raytracing traversal returns.
+Hit GetClosestHit(BuiltInTriangleIntersectionAttributes attr)
 {
-    return vertexAttribute[0] +
-        attr.barycentrics.x * (vertexAttribute[1] - vertexAttribute[0]) +
-        attr.barycentrics.y * (vertexAttribute[2] - vertexAttribute[0]);
-}
-
-float2 HitAttribute(float2 vertexAttribute[3], BuiltInTriangleIntersectionAttributes attr)
-{
-    return vertexAttribute[0] +
-        attr.barycentrics.x * (vertexAttribute[1] - vertexAttribute[0]) +
-        attr.barycentrics.y * (vertexAttribute[2] - vertexAttribute[0]);
+    Hit hit;
+    hit.t = RayTCurrent();
+    hit.barycentrics = attr.barycentrics;
+    hit.primitiveIndex = PrimitiveIndex();
+    hit.instanceIndex = InstanceIndex();
+    return hit;
 }
 
 // Generate a ray in world space for a camera pixel corresponding to an index from the dispatched 2D grid.
@@ -180,27 +163,11 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
 {
     float3 hitPosition = HitWorldPosition();
 
-    // Load up the 3 vertex indices for the triangle.
-    uint triangleIndex = PrimitiveIndex();
-    const uint3 indices = LoadTriangleIndices(triangleIndex);
-
-    // Retrieve corresponding vertex normals for the triangle vertices.
-    float3 vertexNormals[3] = {
-        Vertices[indices[0]].normal,
-        Vertices[indices[1]].normal,
-        Vertices[indices[2]].normal
-    };
-    float3 vertexNormal = normalize(HitAttribute(vertexNormals, attr));
-
-    // Retrieve corresponding vertex colors for the triangle vertices.
-    float3 vertexColors[3] = {
-        Vertices[indices[0]].color,
-        Vertices[indices[1]].color,
-        Vertices[indices[2]].color
-    };
-    float3 vertexColor = HitAttribute(vertexColors, attr);
-
-    uint materialID = MaterialIDs[triangleIndex];
+    // The surface comes from the scene's buffers, as in the software raytracing shade kernel.
+    const Surface surface = fetchSurface(GetClosestHit(attr));
+    float3 vertexNormal = surface.normal;
+    float3 vertexColor = surface.color; // Textured for MATERIAL_DEFAULT.
+    uint materialID = surface.materialID;
 
     // Error
     payload.color = float4(1.0, 0.0, 1.0, 1.0);
@@ -208,20 +175,6 @@ void primaryHit(inout RayPayload payload, in MyAttributes attr)
     // Default
     if (materialID == MATERIAL_DEFAULT)
     {
-        // Multiply in the triangle's texture, which is plain white for untextured materials. The
-        // sRGB texture format converts to linear color when sampled. Rays have no derivatives to
-        // pick a mip level with, so this samples the full size image and leaves antialiasing to
-        // accumulating jittered frames. Neighbouring rays can hit different textures, which
-        // NonUniformResourceIndex tells the compiler.
-        float2 vertexTexCoords[3] = {
-            Vertices[indices[0]].texCoord,
-            Vertices[indices[1]].texCoord,
-            Vertices[indices[2]].texCoord
-        };
-        float2 texCoord = HitAttribute(vertexTexCoords, attr);
-        uint textureIndex = TextureIndices[triangleIndex];
-        vertexColor *= SceneTextures[NonUniformResourceIndex(textureIndex)].SampleLevel(SceneSampler, texCoord, 0).rgb;
-
         // Per pixel offset into the sample sequence, so neighbouring pixels sample different
         // points on the light rather than all sharing one per frame.
         uint offset = RandomTexture[DispatchRaysIndex().xy].x;

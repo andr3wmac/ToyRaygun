@@ -65,7 +65,7 @@ namespace toyraygun
 
     // Per path buffers, one element per pixel. Strides match the shaders' structs.
     static const uint32_t kWavefrontPathStride = 48;      // PathState
-    static const uint32_t kWavefrontHitStride = 16;       // float4
+    static const uint32_t kWavefrontHitStride = 20;       // Hit, runtime/shaders/hlsl/SceneTypes.hlsl
     static const uint32_t kWavefrontShadowRayStride = 32; // ShadowRay
 }
 

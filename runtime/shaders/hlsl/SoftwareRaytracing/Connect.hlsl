@@ -9,7 +9,9 @@
 */
 
 #include "shaders/common.h"
+#include "shaders/hlsl/SceneTypes.hlsl"
 #include "shaders/hlsl/SoftwareRaytracing/Common.hlsl"
+#include "shaders/hlsl/SceneSurface.hlsl"
 #include "shaders/hlsl/SoftwareRaytracing/TraverseCWBVH.hlsl"
 
 [numthreads(WAVEFRONT_GROUP_SIZE, 1, 1)]
@@ -26,8 +28,8 @@ void connect(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    const CWBVHHit hit = traceRayCWBVH(Paths[id.x].origin, shadowRay.direction, RAY_TMIN, RAY_TMAX, false);
-    const bool reachesLight = (hit.t >= RAY_TMAX) || (MaterialIDs[hit.primitiveIndex] == MATERIAL_EMISSIVE);
+    const Hit hit = traceRayCWBVH(Paths[id.x].origin, shadowRay.direction, RAY_TMIN, RAY_TMAX, false);
+    const bool reachesLight = !isHit(hit) || (MaterialIDs[hit.primitiveIndex] == MATERIAL_EMISSIVE);
     if (reachesLight)
     {
         const uint2 pixel = getPixel(id.x);

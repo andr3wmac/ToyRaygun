@@ -7,7 +7,9 @@
 */
 
 #include "shaders/common.h"
+#include "shaders/hlsl/SceneTypes.hlsl"
 #include "shaders/hlsl/SoftwareRaytracing/Common.hlsl"
+#include "shaders/hlsl/SceneSurface.hlsl"
 #include "shaders/hlsl/SoftwareRaytracing/TraverseCWBVH.hlsl"
 
 [numthreads(WAVEFRONT_GROUP_SIZE, 1, 1)]
@@ -24,6 +26,5 @@ void extend(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    const CWBVHHit hit = traceRayCWBVH(path.origin, path.direction, RAY_TMIN, RAY_TMAX, true);
-    Hits[id.x] = float4(hit.t, hit.barycentrics, asfloat(hit.primitiveIndex));
+    Hits[id.x] = traceRayCWBVH(path.origin, path.direction, RAY_TMIN, RAY_TMAX, true);
 }

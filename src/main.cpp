@@ -41,6 +41,7 @@ static void printUsage(const char* exeName)
     std::cout << "  --software-rt       Trace rays in compute shaders even if the GPU supports hardware raytracing." << std::endl;
     std::cout << "  --output <file.png> Render without a window and save the final frame as a PNG." << std::endl;
     std::cout << "  --frames <count>    Number of frames to accumulate before exiting (default " << kDefaultHeadlessFrames << " with --output, otherwise run until closed)." << std::endl;
+    
     std::cout << "Available backends in this build:";
     for (int i = (int)RenderBackend::None + 1; i < (int)RenderBackend::Count; ++i)
     {

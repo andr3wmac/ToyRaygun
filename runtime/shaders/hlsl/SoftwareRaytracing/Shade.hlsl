@@ -10,7 +10,9 @@
 */
 
 #include "shaders/common.h"
+#include "shaders/hlsl/SceneTypes.hlsl"
 #include "shaders/hlsl/SoftwareRaytracing/Common.hlsl"
+#include "shaders/hlsl/SceneSurface.hlsl"
 
 [numthreads(WAVEFRONT_GROUP_SIZE, 1, 1)]
 void shade(uint3 id : SV_DispatchThreadID)
@@ -26,8 +28,8 @@ void shade(uint3 id : SV_DispatchThreadID)
     PathState path = Paths[id.x];
     if (path.depth != 0)
     {
-        const float4 hit = Hits[id.x];
-        if (hit.x >= RAY_TMAX)
+        const Hit hit = Hits[id.x];
+        if (!isHit(hit))
         {
             // Missed everything, the background is black.
             path.depth = 0;
@@ -35,26 +37,15 @@ void shade(uint3 id : SV_DispatchThreadID)
         else
         {
             const uint2 pixel = getPixel(id.x);
-            const uint triangleIndex = asuint(hit.w);
-            const float2 barycentrics = hit.yz;
-            const uint materialID = MaterialIDs[triangleIndex];
+            const Surface surface = fetchSurface(hit);
+            const uint materialID = surface.materialID;
 
             if (materialID == MATERIAL_DEFAULT)
             {
                 const uint depth = path.depth;
-                const float3 hitPosition = path.origin + hit.x * path.direction;
-
-                const uint3 indices = loadTriangleIndices(triangleIndex);
-                const Vertex v0 = Vertices[indices.x];
-                const Vertex v1 = Vertices[indices.y];
-                const Vertex v2 = Vertices[indices.z];
-                const float3 vertexNormal = normalize(interpolate(v0.normal, v1.normal, v2.normal, barycentrics));
-                float3 vertexColor = interpolate(v0.color, v1.color, v2.color, barycentrics);
-
-                // Multiply in the triangle's texture, as primaryHit() does.
-                const float2 texCoord = interpolate(v0.texCoord, v1.texCoord, v2.texCoord, barycentrics);
-                const uint textureIndex = TextureIndices[triangleIndex];
-                vertexColor *= SceneTextures[NonUniformResourceIndex(textureIndex)].SampleLevel(SceneSampler, texCoord, 0).rgb;
+                const float3 hitPosition = path.origin + hit.t * path.direction;
+                const float3 vertexNormal = surface.normal;
+                const float3 vertexColor = surface.color;
 
                 // The hardware raytracing shaders stop at MAX_BOUNCES hits: the last hit can only
                 // add light if it's a light itself, its shadow ray counts as blocked.

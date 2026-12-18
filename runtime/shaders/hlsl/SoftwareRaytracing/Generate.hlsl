@@ -7,7 +7,9 @@
 */
 
 #include "shaders/common.h"
+#include "shaders/hlsl/SceneTypes.hlsl"
 #include "shaders/hlsl/SoftwareRaytracing/Common.hlsl"
+#include "shaders/hlsl/SceneSurface.hlsl"
 
 [numthreads(WAVEFRONT_GROUP_SIZE, 1, 1)]
 void generate(uint3 id : SV_DispatchThreadID)

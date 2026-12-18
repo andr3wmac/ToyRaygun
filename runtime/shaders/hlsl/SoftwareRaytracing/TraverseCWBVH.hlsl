@@ -14,7 +14,8 @@
  *   StructuredBuffer<float4> CWBVHNodes;      5 float4s per node, the root first.
  *   StructuredBuffer<float4> CWBVHTriangles;  3 float4s per triangle (TinyBVH's default format,
  *                                             without CWBVH_COMPRESSED_TRIS).
- * Shader includes aren't recursive, so this file can't include anything itself.
+ * Hits are returned as SceneTypes.hlsl's Hit, which the including shader includes first. Shader
+ * includes aren't recursive, so this file can't include anything itself.
 */
 
 // Each stack entry is a node with children left to visit. A full stack drops further entries
@@ -22,13 +23,6 @@
 // default and plenty for a well built 8 wide tree.
 #define CWBVH_STACK_SIZE 24
 #define CWBVH_TRIANGLE_STRIDE 3
-
-struct CWBVHHit
-{
-    float t;            // Distance along the ray, tmax when nothing was hit.
-    float2 barycentrics; // Weights of the triangle's second and third vertex, as DXR's barycentrics.
-    uint primitiveIndex; // The triangle's index in the scene, as PrimitiveIndex(). 0 when nothing was hit.
-};
 
 // The 4 quantized (8 bit) child bounds packed in w, as floats in [1, 2): each byte goes into the
 // top of the mantissa of 1.0f. The slab test compensates with a scale of 256 and a bias of 1.
@@ -66,18 +60,35 @@ uint cwbvhChildHits(uint meta4, uint octinv4,
     return hitmask;
 }
 
+// The Hit for the nearest triangle found, primitiveIndex HIT_NONE if none was.
+Hit cwbvhMakeHit(float t, float2 barycentrics, uint primitiveIndex)
+{
+    if (primitiveIndex == HIT_NONE)
+    {
+        return makeMiss(t);
+    }
+
+    // The BVH is built over the whole scene as one instance.
+    Hit hit;
+    hit.t = t;
+    hit.barycentrics = barycentrics;
+    hit.primitiveIndex = primitiveIndex;
+    hit.instanceIndex = 0;
+    return hit;
+}
+
 // Finds the nearest triangle hit by the ray within (tmin, tmax), or with anyHit stops at the first
 // triangle found. With cullBackFaces, triangles are only hit from the front: the side their
 // vertices appear counterclockwise from (the side their (v1 - v0) x (v2 - v0) normal faces), which
 // is what DXR and Vulkan raytracing cull for this scene. Pass anyHit and cullBackFaces as literals
 // so each use compiles to its own loop.
-CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmin, float tmax, bool anyHit, bool cullBackFaces)
+Hit cwbvhTraverse(float3 origin, float3 direction, float tmin, float tmax, bool anyHit, bool cullBackFaces)
 {
     const float3 rD = 1.0f / direction;
 
     uint stack[CWBVH_STACK_SIZE];
     uint stackPtr = 0;
-    uint hitAddr = 0;
+    uint hitAddr = HIT_NONE;
     float2 uv = float2(0.0f, 0.0f);
 
     const uint octinv4 = (7 - ((direction.x < 0 ? 4 : 0) | (direction.y < 0 ? 2 : 0) | (direction.z < 0 ? 1 : 0))) * 0x1010101u;
@@ -184,8 +195,7 @@ CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmin, float tmax, 
 
             if (anyHit)
             {
-                CWBVHHit hit = { tmax, uv, hitAddr };
-                return hit;
+                return cwbvhMakeHit(tmax, uv, hitAddr);
             }
         }
 
@@ -205,12 +215,11 @@ CWBVHHit cwbvhTraverse(float3 origin, float3 direction, float tmin, float tmax, 
         }
     }
 
-    CWBVHHit hit = { tmax, uv, hitAddr };
-    return hit;
+    return cwbvhMakeHit(tmax, uv, hitAddr);
 }
 
-// Nearest hit along the ray within (tmin, tmax). hit.t < tmax if something was hit.
-CWBVHHit traceRayCWBVH(float3 origin, float3 direction, float tmin, float tmax, bool cullBackFaces)
+// Nearest hit along the ray within (tmin, tmax), or a miss (isHit()) with t = tmax.
+Hit traceRayCWBVH(float3 origin, float3 direction, float tmin, float tmax, bool cullBackFaces)
 {
     return cwbvhTraverse(origin, direction, tmin, tmax, false, cullBackFaces);
 }
@@ -218,5 +227,5 @@ CWBVHHit traceRayCWBVH(float3 origin, float3 direction, float tmin, float tmax, 
 // Whether anything is hit along the ray within (tmin, tmax), from either side.
 bool isOccludedCWBVH(float3 origin, float3 direction, float tmin, float tmax)
 {
-    return cwbvhTraverse(origin, direction, tmin, tmax, true, false).t < tmax;
+    return isHit(cwbvhTraverse(origin, direction, tmin, tmax, true, false));
 }
